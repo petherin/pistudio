@@ -51,7 +51,17 @@ Do one of these:
 
 *Optional, Cursor models:* use **Providers → cursor → Sign in** in Pi Studio. The Cursor extension is bundled; see [Cursor extension](#cursor-extension) if you already installed `pi-cursor-oauth` yourself.
 
-### 4. Get and run Pi Studio
+### 4. Run Pi Studio
+
+With [git](https://git-scm.com) installed, one command fetches and starts it:
+
+```bash
+npx github:petherin/pistudio
+```
+
+Run it from the folder you want new agents to start in, then open **http://127.0.0.1:4173**. Press `Ctrl+C` to stop it. It saves your agents, settings and chats in `~/.pistudio`, so they survive updates. npm may keep using the copy it already downloaded; to get the latest, run `npx github:petherin/pistudio#main` after `npm cache clean --force`.
+
+Or clone it, if you want to change the code:
 
 ```bash
 git clone https://github.com/petherin/pistudio.git
