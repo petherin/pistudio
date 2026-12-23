@@ -6,7 +6,7 @@ import { checkClaudeSetup, fetchClaudeTask, normalizeClaudeTask, sendClaudeTaskF
 const WORKFLOW = "on:\n  issues:\n    types: [opened]\nsteps:\n  - uses: anthropics/claude-code-action@v1\n";
 const now = Date.parse("2026-12-23T12:00:00Z");
 const task = { repo: "acme-org/demo", number: 7, title: "Add docs", prompt: "Add docs", createdAt: "2026-12-23T11:59:00Z" };
-const bot = (body) => ({ id: 1, user: { login: "claude[bot]" }, body, created_at: "2026-12-23T11:59:30Z" });
+const bot = (body) => ({ id: 1, user: { login: "claude[bot]", type: "Bot" }, body, created_at: "2026-12-23T11:59:30Z" });
 
 test("setup check blocks only when no workflow answers @claude", async () => {
   const repoWith = (text) => async (args) =>

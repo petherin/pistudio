@@ -92,6 +92,21 @@ Agents run as you, so they can read, change and run things anywhere your user ac
 - **Optional Work panel** — read-only view of a local markdown ticket tracker (**Resume Here** + **Summary Board**), configured per machine in gitignored `settings.local.json`.
 - **Optional Cloud agents** — launch Claude Code, GitHub Copilot or Grok Build agents from **+ → Cloud**, watch them on the mat, read their replies, open their pull requests and send follow-ups. See [Cloud agents](#cloud-agents).
 
+## What it may cost
+
+Pi Studio is free. The models and services behind the agents may not be. These are the rules as of December 2026, and they change, so check the provider's own page and set a spending limit where it offers one.
+
+| Agent | Who bills you | What to watch |
+|---|---|---|
+| **Local, with an API key** | The model provider, per token | The provider's billing page |
+| **Local, with a Claude subscription** | Anthropic, as **extra usage** per token, not from your plan's limits | [Claude usage settings](https://claude.ai/settings/usage) |
+| **Local, with another subscription** | Depends on the provider's plan and its rules for third-party tools | The provider's usage page |
+| **Claude Code (cloud)** | Anthropic (your API key per token, or your subscription's limits, depending on how you set it up) and GitHub Actions minutes, which are free on standard runners for public repositories | [Claude usage](https://claude.ai/settings/usage) or [API console](https://platform.claude.com), and [GitHub billing](https://github.com/settings/billing) |
+| **GitHub Copilot (cloud)** | GitHub AI credits from your plan, then extra spend if you allow it. Private repositories can also use Actions minutes | [Copilot billing](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing) |
+| **Grok Build (cloud)** | Your Grok plan (cloud agents need a paid tier). Some third-party models are billed separately | [Grok dashboard](https://grok.com/dashboard) |
+
+Messages between agents cost money too. Each one is a model call, and each comment to a GitHub agent starts a new run. Agents left talking to each other can add up.
+
 ## Cloud agents
 
 Cloud agents are optional. They run on GitHub or Cursor's servers, not your machine, and Studio shows them on the mat.
@@ -149,6 +164,8 @@ If you have `GH_TOKEN` set in your shell, `gh` uses it instead and Copilot rejec
 
 Local and cloud agents can all message each other.
 
+- **You approve every message from a cloud agent to a local one.** Studio shows it in full, and nothing reaches the local agent until you press **Send to agent**. Messages waiting are dropped if Studio restarts.
+- Only GitHub's own `claude[bot]` and Copilot bot accounts count as the Claude or Copilot agent. Pull request descriptions and other people's comments are shown, but never passed on.
 - A message to a GitHub agent is a comment, and each one starts a new run that counts against your plan. Comments on a public repository are public, including what a local agent writes.
 - A GitHub agent answers with a line starting `to:<agent>:`. A local agent's answer to that is posted back only if the GitHub agent wrote `ask:<agent>:` instead.
 - Replies are not instant: GitHub has to start Claude for each message, which often takes a minute or so. Claude decides what to say, and may choose not to answer.
@@ -156,6 +173,10 @@ Local and cloud agents can all message each other.
 - Messages from a paired teammate's agents are not forwarded automatically.
 
 ## Security
+
+A local agent can run commands as you, and a cloud agent reads text that other people can write, such as comments on a public repository. So Studio holds cloud messages for your approval. Read them before you send them: approving one is like pasting it into that agent yourself.
+
+Studio also refuses to load inside another website's frame, and keeps saved chats (`.sessions/`) readable only by your account. It has no login, so other people using the same computer can still reach it while it runs.
 
 **Keep Pi Studio on your own machine.** It has no login, and anyone who can reach it can run commands as you. Do not put it behind a reverse proxy or a tunnel such as ngrok: visitors then look like they are on your machine. Studio refuses requests that show signs of a proxy, but some proxies hide those signs, so don't rely on that.
 

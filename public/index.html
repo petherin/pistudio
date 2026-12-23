@@ -531,6 +531,12 @@
       box-shadow: var(--pop-shadow);
     }
     #peer-approval[hidden] { display: none; }
+    #relay-approval {
+      position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 61; width: 460px; max-width: calc(100vw - 24px);
+      padding: 14px 16px; border-radius: 14px; background: var(--panel); border: 1.5px solid var(--primary); box-shadow: var(--pop-shadow);
+    }
+    #relay-approval[hidden] { display: none; }
+    #relay-text { margin: 10px 0 0; padding: 10px; max-height: 40vh; overflow: auto; border-radius: 10px; background: var(--well); border: 1px solid var(--line); font: 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
     .pair-code { font: 700 26px/1.2 var(--mono); letter-spacing: 0.14em; text-align: center; padding: 10px; margin: 10px 0; border-radius: 10px; background: var(--well); border: 1px solid var(--line); color: var(--text); user-select: all; }
     .pair-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
     .keys { display: grid; grid-template-columns: auto 1fr; gap: 9px 18px; margin: 9px 0 0; }
@@ -738,6 +744,16 @@
 
   <div id="toasts" popover="manual" role="status"></div>
 
+  <section id="relay-approval" aria-live="polite" hidden>
+    <div id="relay-title" style="font-weight:700;font-size:14px"></div>
+    <p id="relay-note" class="hint" style="margin:4px 0 0"></p>
+    <pre id="relay-text"></pre>
+    <div class="pair-actions">
+      <button type="button" id="btn-relay-discard" class="btn quiet sm">Discard</button>
+      <button type="button" id="btn-relay-send" class="btn primary sm">Send to agent</button>
+    </div>
+  </section>
+
   <section id="peer-approval" aria-live="polite" hidden>
     <div style="font-weight:700;font-size:14px">Teammate pairing request</div>
     <p id="peer-req-text" class="hint" style="margin:4px 0 0"></p>
@@ -789,6 +805,7 @@
             <label class="field"><span>Folder <span class="hint">the repository this agent works in</span></span><input id="new-cwd" class="input" placeholder="e.g. ~/code/my-repo" autocomplete="off" /></label>
             <input type="hidden" id="new-provider" /><input type="hidden" id="new-model" />
             <label class="field"><span>Model</span><button type="button" id="btn-new-model" class="input picker" popovertarget="pop-new-model"><span id="new-model-label">Pi default</span><svg class="i"><use href="#i-down"/></svg></button></label>
+            <p class="hint" style="margin:0 0 14px">Costs: every message to this agent, including from another agent, is billed by its model's provider. A Claude subscription used here is charged as extra usage, per token.</p>
             <label class="field"><span>Instructions <span class="hint">optional</span></span><textarea id="new-prompt" class="input" rows="3" placeholder="Focus on Go security reviews. Use the pr-review skill."></textarea></label>
             <details class="more">
               <summary>Tools</summary>
@@ -832,6 +849,7 @@
             <label class="field" id="wrap-cloud-new-branch"><span>New branch name <span class="hint">optional — leave blank to auto-name</span></span><input id="new-cloud-branch-name" class="input" placeholder="e.g. feat/my-change" autocomplete="off" /></label>
             <label class="field" id="wrap-cloud-title" hidden><span>Issue title <span class="hint">optional</span></span><input id="new-cloud-title" class="input" placeholder="Defaults to first line of task" autocomplete="off" /></label>
             <label class="field"><span>Task prompt</span><textarea id="new-cloud-prompt" class="input" rows="4" placeholder="Describe the task for the cloud agent…"></textarea></label>
+            <p id="new-cloud-cost" class="hint" style="margin-top:10px"></p>
             <p id="new-cloud-hint" class="hint" style="margin-top:10px">Starts Grok Build on a new branch from the base branch. The agent appears on the mat straight away.</p>
           </div>
         </div>
@@ -1483,7 +1501,7 @@
           <button class="mesh-item" data-mesh="${escapeHtml(m.id)}" aria-expanded="${state.openMesh.has(m.id)}">
             <div class="mesh-route">${escapeHtml(nameOf(m.from))} ${icon("right")} ${escapeHtml(nameOf(m.to))}<time class="num">${clock(m.ts)}</time></div>
             <div class="mesh-text">${escapeHtml(m.message)}</div>
-            <div class="mesh-text reply">${m.status === "in_flight" ? "Waiting for a reply" : escapeHtml((m.status === "error" ? "Failed: " : "") + plainText(m.reply))}</div>
+            <div class="mesh-text reply">${m.status === "pending" ? "Waiting for your approval" : m.status === "in_flight" ? "Waiting for a reply" : escapeHtml((m.status === "error" ? "Failed: " : "") + plainText(m.reply))}</div>
           </button>`).join("")
         : `<p class="mesh-empty">Agents can message each other while they work. Ask one to talk to another by name, or run the demo.</p>`;
     }
@@ -2520,6 +2538,11 @@
         : isClaude
           ? "Checks Claude is set up on the repository, then creates a GitHub issue mentioning @claude. The agent appears on the mat straight away."
           : "Starts a GitHub Copilot task. The agent appears on the mat when its draft pull request does.";
+      $("new-cloud-cost").textContent = `Costs: ${isCursor
+        ? "uses your Grok Build plan (cloud agents need a paid tier). Some models are billed on top."
+        : isClaude
+          ? "Claude usage on your API key or subscription, plus GitHub Actions minutes. Each message to it starts a new run."
+          : "uses your Copilot AI credits, and may bill extra beyond your allowance. Each message to it starts more work."}`;
       if (addMode === "cloud") {
         setNewLook({
           avatar: isCursor ? "alien" : isClaude ? "owl" : "astronaut",
@@ -3070,6 +3093,39 @@
       .catch(() => toast("Could not copy to the clipboard", { error: true }));
     $("btn-cursor-notice-dismiss").onclick = () => { localStorage.setItem(CURSOR_NOTICE_KEY, $("cursor-notice-command").textContent); $("cursor-notice").hidden = true; };
 
+    /* Cloud messages waiting for approval */
+    let relayQueue = [];
+    let shownRelay = "";
+    function renderRelayApproval() {
+      const held = relayQueue[0];
+      $("relay-approval").hidden = !held;
+      if (!held) { shownRelay = ""; return; }
+      const more = relayQueue.length > 1 ? ` (${relayQueue.length - 1} more waiting)` : "";
+      $("relay-title").textContent = `${held.fromName} wants to message ${held.toName}${more}`;
+      $("relay-note").textContent = `${held.toName} can run commands on this computer. Send only if you're happy for it to act on this.`
+        + (!held.sendsReply ? "" : held.postsPublicly ? " Its answer is posted on GitHub, and is public if the repository is." : " Its answer goes back to the cloud agent.");
+      $("relay-text").textContent = held.message;
+      if (shownRelay === held.id) return;
+      shownRelay = held.id;
+      // A click meant for the previous message must not approve the next one.
+      for (const b of [$("btn-relay-send"), $("btn-relay-discard")]) b.disabled = true;
+      setTimeout(() => { for (const b of [$("btn-relay-send"), $("btn-relay-discard")]) b.disabled = false; }, 700);
+    }
+    function addRelay(held) {
+      if (!relayQueue.some((h) => h.id === held.id)) relayQueue.push(held);
+      renderRelayApproval();
+    }
+    function dropRelay(id) {
+      relayQueue = relayQueue.filter((h) => h.id !== id);
+      renderRelayApproval();
+    }
+    const decideRelay = (approve) => {
+      const id = shownRelay;
+      if (id) post(`/api/relays/${encodeURIComponent(id)}`, { approve }).then(() => dropRelay(id)).catch((err) => { dropRelay(id); report(err); });
+    };
+    $("btn-relay-send").onclick = () => decideRelay(true);
+    $("btn-relay-discard").onclick = () => decideRelay(false);
+
     /* Teammate peer pairing */
     const pendingPeerQueue = [];
     let pendingOutboundPair = null;
@@ -3228,7 +3284,11 @@
       for (const q of [...questions]) if (!asked.some((p) => p.req.id === q.req.id)) dropQuestion(q.req.id);
       asked.forEach(addQuestion);
       (d.pendingPeerRequests || []).forEach(addPeerRequest);
+      relayQueue = d.pendingRelays || [];
+      renderRelayApproval();
     });
+    on("relay_pending", addRelay);
+    on("relay_closed", ({ id }) => dropRelay(id));
     on("peer_pair_request", addPeerRequest);
     on("peer_pair_closed", ({ requestId }) => dropPeerRequest(requestId));
     on("peer_grants_updated", (data) => { if ($("dlg-peers").open) renderPeersDialog(data); });

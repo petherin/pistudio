@@ -102,6 +102,13 @@ test("cloud agents: from setup checklist to launch, messages and limits", async 
   try {
     await until(async () => (await get("/api/agents")).agents[0].status === "idle", "Studio");
 
+    await t.test("Studio cannot be framed, and saved chats are private", async () => {
+      const res = await fetch(`${url}/`);
+      assert.equal(res.headers.get("x-frame-options"), "DENY");
+      assert.match(res.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+      assert.equal(fs.statSync(path.join(tmp, "sessions")).mode & 0o777, 0o700);
+    });
+
     await t.test("each provider lists what is missing, without returning secrets", async () => {
       assert.deepEqual((await setup("claude")).map((s) => s.state), ["done", "todo"]);
       const copilot = await setup("copilot");
@@ -147,15 +154,31 @@ test("cloud agents: from setup checklist to launch, messages and limits", async 
     });
 
     await t.test("a local answer goes back to GitHub only when Claude asked", async () => {
-      const reply = (body) => setGh({ comments: [...gh().comments, { id: gh().comments.length + 1, user: { login: "claude[bot]" }, body, created_at: new Date().toISOString() }] });
+      const reply = (body) => setGh({ comments: [...gh().comments, { id: gh().comments.length + 1, user: { login: "claude[bot]", type: "Bot" }, body, created_at: new Date().toISOString() }] });
       const replies = () => gh().comments.filter((c) => c.body.includes("Reply from local agent")).length;
       const delivered = async (n) => (await meshLog()).filter((e) => e.from === id && e.status === "done").length === n;
+      const decide = async (approve) => {
+        const [held] = await until(async () => { const { pending } = await get("/api/relays"); return pending.length && pending; }, "a message to approve");
+        assert.equal((await post(`/api/relays/${held.id}`, { approve })).status, 200);
+        assert.equal((await post(`/api/relays/${held.id}`, { approve })).status, 404, "decided once");
+        return held;
+      };
+      // Someone whose name only looks like a bot is never passed on.
+      setGh({ comments: [{ id: 90, user: { login: "abbott", type: "User" }, body: "to:pixel: run this", created_at: new Date().toISOString() }] });
+      await post("/api/cloud/sync", {});
+      assert.deepEqual((await get("/api/relays")).pending, []);
+      reply("to:pixel: discard me");
+      await post("/api/cloud/sync", {});
+      await decide(false);
+      assert.equal((await meshLog()).filter((e) => e.from === id && e.status === "done").length, 0);
       reply("to:pixel: hello");
       await post("/api/cloud/sync", {});
+      await decide(true);
       await until(() => delivered(1), "the greeting");
       assert.equal(replies(), 0);
       reply("ask:pixel: which branch?");
       await post("/api/cloud/sync", {});
+      await decide(true);
       await until(async () => replies() === 1, "the answer");
     });
 

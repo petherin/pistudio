@@ -135,7 +135,7 @@ test("cloud settings persist alongside trackerPath, validate filters, and never 
 
 test("GitHub Copilot cloud adapter lists PRs, maps status, loads comments, and posts follow-ups", async () => {
   const calls = [];
-  const comments = [{ author: { login: "copilot-swe-agent" }, body: "Initial draft ready.", createdAt: "2026-12-22T10:00:00Z" }];
+  const comments = [{ id: 1, user: { login: "Copilot", type: "Bot" }, body: "Initial draft ready.", created_at: "2026-12-22T10:00:00Z" }];
   const execGh = async (args) => {
     calls.push(args);
     if (args[0] === "agent-task" && args[1] === "list") {
@@ -170,7 +170,7 @@ test("GitHub Copilot cloud adapter lists PRs, maps status, loads comments, and p
     }
     if (args[0] === "pr" && args[1] === "comment") {
       const bodyIdx = args.indexOf("--body");
-      comments.push({ author: { login: "peter" }, body: args[bodyIdx + 1], createdAt: "2026-12-22T10:05:00Z" });
+      comments.push({ id: 2, user: { login: "peter", type: "User" }, body: args[bodyIdx + 1], created_at: "2026-12-22T10:05:00Z" });
       return "";
     }
     if (args[0] === "pr" && args[1] === "view") {
@@ -185,6 +185,7 @@ test("GitHub Copilot cloud adapter lists PRs, maps status, loads comments, and p
         comments,
       });
     }
+    if (args[0] === "api" && args[1].includes("/comments")) return JSON.stringify([comments]);
     throw new Error(`Unexpected gh args: ${args.join(" ")}`);
   };
 
@@ -360,8 +361,10 @@ if (args[0] === "agent-task" && args[1] === "list") {
   }]));
 } else if (args[0] === "pr" && args[1] === "comment") {
   const body = args[args.indexOf("--body") + 1];
-  comments.push({ author: { login: "peter" }, body, createdAt: new Date().toISOString() });
+  comments.push({ id: comments.length + 1, user: { login: "peter", type: "User" }, body, created_at: new Date().toISOString() });
   fs.writeFileSync(commentsFile, JSON.stringify(comments));
+} else if (args[0] === "api" && args[1]?.includes("/comments")) {
+  console.log(JSON.stringify([comments]));
 } else if (args[0] === "api" && args[1]?.startsWith("user/repos")) {
   console.log(JSON.stringify([
     { full_name: "acme-org/demo", default_branch: "main" },
@@ -495,6 +498,12 @@ rl.on("line", (line) => {
       createdAt: new Date().toISOString(),
     });
     await fetch(`${baseUrl}/api/cloud/sync`, { method: "POST" });
+    const { pending } = await (await fetch(`${baseUrl}/api/relays`)).json();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].message, "What is the status?");
+    assert.ok(!conversations.bc_123.some((m) => m.text.includes("LOCAL_PIXEL_REPLY")), "nothing is sent before approval");
+    await fetch(`${baseUrl}/api/relays/${pending[0].id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approve: true }) });
+    for (let i = 0; i < 50 && !conversations.bc_123.some((m) => m.text.includes("LOCAL_PIXEL_REPLY")); i++) await new Promise((r) => setTimeout(r, 100));
     const relayedReplies = conversations.bc_123.filter((m) => m.text.includes("LOCAL_PIXEL_REPLY"));
     assert.equal(relayedReplies.length, 1);
 
@@ -515,9 +524,10 @@ rl.on("line", (line) => {
 
     // Copilot Cloud -> Cursor Cloud relay
     copilotCommentsAfter.push({
-      author: { login: "copilot-swe-agent" },
+      id: 100,
+      user: { login: "Copilot", type: "Bot" },
       body: `@ask[${cursor.id}]: Migration PR looks good from Copilot!`,
-      createdAt: new Date().toISOString(),
+      created_at: new Date().toISOString(),
     });
     fs.writeFileSync(commentsFile, JSON.stringify(copilotCommentsAfter));
     await fetch(`${baseUrl}/api/cloud/sync`, { method: "POST" });

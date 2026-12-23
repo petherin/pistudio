@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { isDirectLocalRequest } from "./lib/local-only.mjs";
 import { PeerRelayPolicy } from "./lib/peer-relay-policy.mjs";
+import { RelayApprovals } from "./lib/relay-approvals.mjs";
 
 import { appendDelta, consumeJsonlChunk, finishToolCall, normalizeHistoryMessages, replyText, syncParts, takeQueued } from "./lib/rpc-parser.mjs";
 import { listModels, selectAgentModel, toModels } from "./lib/models.mjs";
@@ -704,6 +705,14 @@ class PiRpcAgent {
   }
 }
 
+// Saved chats are private to this account. Closing the top folder also covers chats saved earlier.
+fs.mkdirSync(SESSIONS_ROOT, { recursive: true, mode: 0o700 });
+try {
+  fs.chmodSync(SESSIONS_ROOT, 0o700);
+} catch (err) {
+  console.warn(`Could not make ${SESSIONS_ROOT} private: ${err.message}`);
+}
+
 /** @type {Map<string, PiRpcAgent>} */
 const agents = new Map();
 /** @type {Map<string, any>} */
@@ -714,6 +723,7 @@ const peerManager = new PeerPairingManager(SETTINGS_FILE);
 const peerRelayPolicy = new PeerRelayPolicy(`${SETTINGS_FILE}.peer-relay.json`);
 const relayedCloudMessageIds = new Set();
 const autoRelayBudget = new AutoRelayBudget();
+const relayApprovals = new RelayApprovals();
 const AUTO_RELAY_PAUSED = "Not sent: automatic messages to this cloud agent are paused to stop a loop. Do not retry; a person can message it from Pi Studio.";
 const seededCloudAgents = new Set();
 const allAgentSummaries = () => [
@@ -863,21 +873,26 @@ async function processCloudRelays(cloud, settings) {
           entry.status = "done";
           broadcast("mesh_event", entry);
         } else {
-          const reply = await target.promptAndWait(
-            `[Message from cloud agent "${cloud.name}" (${cloud.id})]:\n${ask.message}`,
-            { fromLabel: cloud.name }
-          );
-          // For a GitHub agent every post starts a new run, so only answer a real question.
-          const oneWay = isGithubAgent(cloud) && !ask.expectsReply;
-          if (!oneWay && autoRelayBudget.take(cloud.id)) {
-            await sendToCloudAgent(
-              cloud,
-              `[Reply from local agent "${target.name}" (${target.id})]:\n${reply}`,
-              settings
-            );
+          // A person decides before anything from the cloud reaches an agent on this machine.
+          const held = {
+            id: entry.id,
+            from: cloud.id,
+            fromName: cloud.name,
+            to: target.id,
+            toName: target.name,
+            message: ask.message,
+            // For a GitHub agent every post starts a new run, so only answer a real question.
+            sendsReply: !isGithubAgent(cloud) || !!ask.expectsReply,
+            postsPublicly: isGithubAgent(cloud),
+          };
+          if (relayApprovals.hold(held)) {
+            entry.status = "pending";
+            entry.reply = "Waiting for your approval";
+            broadcast("relay_pending", held);
+          } else {
+            entry.status = "error";
+            entry.reply = "Not sent: too many messages from this agent are already waiting for approval.";
           }
-          entry.reply = reply;
-          entry.status = "done";
           broadcast("mesh_event", entry);
         }
       } catch (err) {
@@ -887,6 +902,28 @@ async function processCloudRelays(cloud, settings) {
       }
     }
   }
+}
+
+/** Hands an approved cloud message to its local agent, and sends the answer back where one is wanted. */
+async function deliverToLocal(held, entry) {
+  try {
+    const target = agents.get(held.to);
+    if (!target) throw new Error(`${held.toName} is no longer on the mat.`);
+    if (!peerRelayPolicy.allow(held.from, target)) throw new Error("Not sent: a teammate has written in this conversation.");
+    const reply = await target.promptAndWait(`[Message from cloud agent "${held.fromName}" (${held.from})]:\n${held.message}`, {
+      fromLabel: held.fromName,
+    });
+    const cloud = cloudAgents.get(held.from);
+    if (cloud && held.sendsReply && autoRelayBudget.take(cloud.id)) {
+      await sendToCloudAgent(cloud, `[Reply from local agent "${target.name}" (${target.id})]:\n${reply}`, loadCloudSettings(SETTINGS_FILE));
+    }
+    entry.reply = reply;
+    entry.status = "done";
+  } catch (err) {
+    entry.status = "error";
+    entry.reply = err instanceof Error ? err.message : String(err);
+  }
+  broadcast("mesh_event", entry);
 }
 
 function syncCloudAgents() {
@@ -1095,6 +1132,9 @@ const ALLOWED_ORIGINS = new Set([`http://${HOST}:${PORT}`, `http://127.0.0.1:${P
 const isLoopback = (addr) => addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
+  // Another website must not load Studio in a hidden frame and trick someone into clicking it.
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
   if (PEERS_ENABLED && req.path.startsWith("/api/peer/")) return next();
   // These routes have no password and can run commands, so they answer only to this machine. A proxy or tunnel here
   // makes strangers look local, and a website can point its own name at 127.0.0.1; both usually show in the headers.
@@ -1141,6 +1181,7 @@ app.get("/api/events", (req, res) => {
       pendingDialogs: [...pendingUiRequests.values()].map(({ agentId, req }) => ({ agentId, agentName: agents.get(agentId)?.name || agentId, req })),
       peersEnabled: PEERS_ENABLED,
       pendingPeerRequests: peerManager.listPending(),
+      pendingRelays: relayApprovals.list(),
     })
   );
   req.on("close", () => sseClients.delete(res));
@@ -1150,8 +1191,35 @@ app.get("/api/agents", (_req, res) => {
   res.json({ agents: allAgentSummaries() });
 });
 
+// Agents call this. Titles, branches and activity of cloud agents can be written by strangers, so they stay out.
 app.get("/api/mesh/agents", (_req, res) => {
-  res.json({ agents: allAgentSummaries() });
+  res.json({
+    agents: allAgentSummaries().map((a) =>
+      a.kind === "cloud" ? { id: a.id, name: a.name, kind: a.kind, role: a.cloudMeta?.sourceLabel || "Cloud", provider: a.provider, status: a.status } : a
+    ),
+  });
+});
+
+app.get("/api/relays", (_req, res) => {
+  res.json({ pending: relayApprovals.list() });
+});
+
+app.post("/api/relays/:id", (req, res) => {
+  if (typeof req.body?.approve !== "boolean") return res.status(400).json({ error: "approve must be true or false" });
+  const held = relayApprovals.take(req.params.id);
+  if (!held) return res.status(404).json({ error: "That message is no longer waiting." });
+  broadcast("relay_closed", { id: held.id });
+  const entry = meshLog.find((e) => e.id === held.id) || { ...held, ts: Date.now() };
+  if (req.body.approve) {
+    entry.status = "in_flight";
+    broadcast("mesh_event", entry);
+    deliverToLocal(held, entry);
+  } else {
+    entry.status = "error";
+    entry.reply = "You discarded this message.";
+    broadcast("mesh_event", entry);
+  }
+  res.json({ ok: true });
 });
 
 // With no agents to ask, a Pi that saves nothing is started just to list its models.
