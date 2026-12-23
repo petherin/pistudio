@@ -46,7 +46,7 @@ pi --version
 Do one of these:
 
 - Run `pi`, type `/login`, and follow the prompts (subscription or API key). Type `/quit` when done.
-- Or start Studio first and add an Anthropic or OpenAI API key under **Providers**.
+- Or, with Pi installed, run Studio (step 4) and add an Anthropic or OpenAI API key under **Providers**.
 - Or, for example, `pi auth login github-copilot`.
 
 *Optional, Cursor models:* use **Providers → cursor → Sign in** in Pi Studio. The Cursor extension is bundled; see [Cursor extension](#cursor-extension) if you already installed `pi-cursor-oauth` yourself.
