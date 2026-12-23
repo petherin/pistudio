@@ -9,6 +9,7 @@ Last sweep: 22 December 2026, from reading the UI code, the server, and Pi's RPC
 - [x] **Model picker in Add agent.** Choose from a searchable list instead of typing the provider and model ID.
 - [x] **Text selection while streaming.** Selected text and clicks survive while a reply is still arriving.
 - [x] **Cloud setup checklist.** Add agent shows what each cloud provider still needs.
+- [x] **Sign in to GitHub from Studio.** The cloud Setup list has a button that runs the browser sign-in and shows the one-time code, and it spots a missing GitHub CLI.
 - [x] **Claude tasks on the mat at once.** Launched tasks show replies and a Create PR link without waiting for a pull request.
 - [x] **Stop relay loops.** Automatic messages to a cloud agent pause after three.
 - [x] **Read-only Work panel.** View a local markdown ticket tracker's "Resume Here" and "Summary Board" sections inside Studio, with the file path stored in gitignored `settings.local.json`.

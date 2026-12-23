@@ -13,80 +13,61 @@ Visual multi-agent UI backed by real `pi --mode rpc` subprocesses.
 
 ## Quick start
 
-Pi Studio runs **in Docker** or **directly on your machine**. Pick one:
+You need three things: **Node.js**, the **Pi CLI**, and an **AI provider** for Pi. Pi Studio doesn't include Pi, so install it yourself first.
 
-| | Docker | On your machine |
-|---|---|---|
-| You need | Docker with Compose | Node.js and the Pi CLI |
-| Install Pi yourself? | No, it is in the image | **Yes**, before starting Studio |
-| Start it | `make docker` | `make run` |
-| Agents work in | `./workspace`, or the folder you mount | any folder on your machine |
+### 1. Install Node.js 22.19 or later
 
-Get the code first:
+```bash
+node --version          # should print v22.19 or later
+```
+
+If it's missing or older, install the current LTS from [nodejs.org](https://nodejs.org), or use a version manager:
+
+```bash
+brew install node                      # macOS with Homebrew
+nvm install 24 && nvm use 24           # nvm (this repo's .nvmrc says 24, so `nvm use` works here too)
+```
+
+### 2. Install Pi
+
+```bash
+curl -fsSL https://pi.dev/install.sh | sh                 # macOS / Linux
+powershell -c "irm https://pi.dev/install.ps1 | iex"      # Windows
+```
+
+Or with npm: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`. Then open a **new** terminal and check it:
+
+```bash
+pi --version
+```
+
+### 3. Connect an AI provider
+
+Do one of these:
+
+- Run `pi`, type `/login`, and follow the prompts (subscription or API key). Type `/quit` when done.
+- Or start Studio first and add an Anthropic or OpenAI API key under **Providers**.
+- Or, for example, `pi auth login github-copilot`.
+
+*Optional, Cursor models:* use **Providers → cursor → Sign in** in Pi Studio. The Cursor extension is bundled; see [Cursor extension](#cursor-extension) if you already installed `pi-cursor-oauth` yourself.
+
+### 4. Get and run Pi Studio
 
 ```bash
 git clone https://github.com/petherin/pistudio.git
 cd pistudio
+make run        # same as: npm install && npm start
 ```
 
-Either way, open **http://127.0.0.1:4173** once it is running. `make` on its own lists all the targets.
+`npm install` fetches Studio's own dependencies (Express and Protobuf). Then open **http://127.0.0.1:4173**. Press `Ctrl+C` to stop, and run `make run` again to restart. `make` on its own lists the targets. Use `PORT=4174 npm start` for another port.
 
-## Option 1: Run in Docker
+If Pi isn't installed, Studio prints the install command in the terminal and on each agent.
 
-Node and Pi are inside the image, so you do not need to install either.
+### Point an agent at a repository
 
-```bash
-make docker                          # build, start and print the address
-make login                           # sign local agents in to GitHub Copilot
-make gh-login                        # sign in to GitHub for cloud agents
-make login-key PROVIDER=anthropic    # or save an API key
-make logs                            # follow the server's messages
-make stop                            # stop; saved data is kept
-```
+Click **+**, give the agent a name, and paste the repository's path into **Folder**, for example `~/code/my-repo`. The agent starts there. Leave it blank to use the folder Studio was started from.
 
-**Anthropic or OpenAI API key:** you can also paste it in Studio under **Providers → API key**, with no terminal needed.
-
-Use **Restart Pi** on any agent that was running before you signed in.
-
-Without `make`, use `docker compose up -d --build`, `docker compose logs -f studio`, `docker compose down`, and `docker compose exec studio pi auth login <provider> --no-browser` (or `--api-key`). `make gh-login` is `docker compose exec studio gh auth login --web`.
-
-- **Your code:** agents work in `/workspace`, which is `./workspace` on your machine. To use another folder: `make docker WORKSPACE=/path/to/project`.
-- **Other sign-ins:** for Cursor, use **Providers → cursor → Sign in** and follow the link in the log. You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in a `.env` file.
-- **Cloud agents:** run `make gh-login`, or add keys to a `.env` file. See [Cloud agents](#cloud-agents).
-- **Saved data:** agents, chats and sign-ins are kept in the `studio-data` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
-- **Another port:** `make docker STUDIO_PORT=4174`.
-- **Linux:** the container runs as user ID 1000, which needs write access to your workspace folder.
-- **Safety:** keep the port bound to `127.0.0.1`. Anyone who can reach Studio can run commands in the container and the mounted folder.
-
-## Option 2: Run on your machine
-
-### Prerequisites
-
-**You must install Pi yourself.** Studio starts each agent with your `pi` command, and `npm install` does not include it.
-
-- **Node.js `>= 22.19`** (required by Pi 1.10+; `.nvmrc` is set to `24`)
-  ```bash
-  # Check your version
-  node --version
-
-  # If you use nvm and are on Node 20 or older:
-  nvm install 24 && nvm use 24
-  # Or inside this folder:
-  nvm use
-  ```
-- **Pi CLI** installed and on `PATH`. To install it, then check it in a new terminal:
-  ```bash
-  curl -fsSL https://pi.dev/install.sh | sh
-  pi --version
-  ```
-- At least one configured AI provider (an Anthropic or OpenAI API key under **Providers** in the UI, or e.g. `pi auth login github-copilot` in a terminal).
-  - *Optional — Cursor models:* use **Providers → cursor → Sign in** in Pi Studio. The Cursor extension is bundled; see [Cursor extension](#cursor-extension) if you already installed `pi-cursor-oauth` yourself.
-
-### Start it
-
-```bash
-make run    # or: npm install && npm start
-```
+Agents run as you, so they can read, change and run things anywhere your user account can, not only in that folder.
 
 ## Features
 
@@ -106,27 +87,50 @@ make run    # or: npm install && npm start
 
 ## Cloud agents
 
-Click **+**, choose **Cloud**, and pick a provider. The **Setup** list shows what is done and what is left, with the link or command for each step. **?** means Studio can't check that step, so check it yourself.
+Cloud agents are optional. They run on GitHub or Cursor's servers, not your machine, and Studio shows them on the mat.
 
-| Provider | What you need | How Studio starts a task |
+**In the app:** click **+**, choose **Cloud**, and pick a provider. The **Setup** list shows each step as done (✓), still to do, or **?** (Studio can't check it, so check it yourself), with the command or link for each. Press **Check again** after each fix.
+
+| Provider | You need | How Studio starts a task |
 |---|---|---|
-| **Claude Code** | A Claude subscription or API key, GitHub sign-in, and Claude added to the repository | Creates an issue that mentions `@claude` |
-| **GitHub Copilot** | A paid Copilot plan with the cloud agent on, GitHub CLI 2.80 or later, and a **browser** sign-in to GitHub | `gh agent-task create` |
-| **Grok Build** (formerly Cursor) | An [API key](https://grok.com/dashboard/api-keys) pasted into **Cloud** settings, and your GitHub account connected there | The Cursor Cloud Agents API |
+| **Claude Code** | GitHub CLI, a Claude subscription or API key, and Claude added to the repository | Creates an issue that mentions `@claude` |
+| **GitHub Copilot** | GitHub CLI 2.80+, a paid Copilot plan with the cloud agent on, and a **browser** sign-in | `gh agent-task create` |
+| **Grok Build** (formerly Cursor) | An API key | The Cursor Cloud Agents API |
 
-**Add Claude to a repository (once):** run `claude` in a copy of it on your machine, type `/install-github-app`, choose the `@claude` workflow, and merge the pull request it prepares. It stores Claude's own credential as a secret in that repository; Studio never sees it.
+### Install the GitHub CLI (Claude and Copilot)
 
-### Signing in to GitHub
+```bash
+brew install gh                          # macOS
+winget install --id GitHub.cli           # Windows
+```
 
-One sign-in covers Claude and Copilot.
+On Linux, follow [cli.github.com](https://cli.github.com). Check it with `gh --version` (Copilot needs 2.80 or later; `brew upgrade gh` to update).
 
-- **On your machine:** `gh auth login`.
-- **In Docker, through the browser:** `make gh-login`, then follow the printed code and link. The sign-in is saved in the `studio-data` volume.
-- **In Docker, with a token (Claude only):** add `GH_TOKEN=...` to `.env` and run `make docker`. Use a fine-grained token for your repository with Issues and Pull requests read and write, and Contents read-only.
+Then sign in to GitHub once. It covers Claude and Copilot. Either:
 
-`GH_TOKEN` takes priority over a browser sign-in, and Copilot rejects it. To use Copilot, delete that line, run `make docker`, then `make gh-login`.
+- In Studio, open **+ → Cloud**, click **Sign in to GitHub** in the **Setup** list, enter the one-time code it shows on the GitHub page that opens, and approve. The list updates by itself.
+- Or in a terminal: `gh auth login --web`.
 
-A browser sign-in can generally reach every repository your account can, and agents inside the container can use it. A fine-grained token can be limited to one repository.
+If you have `GH_TOKEN` set in your shell, `gh` uses it instead and Copilot rejects it. Run `unset GH_TOKEN` (and remove it from your shell profile), restart Studio, then sign in as above.
+
+### Claude Code
+
+1. Install the GitHub CLI and sign in to GitHub (above).
+2. Install Claude Code: `npm install -g @anthropic-ai/claude-code`.
+3. Add Claude to each repository once: in a copy of it, run `claude`, type `/install-github-app`, choose the `@claude` workflow, and merge the pull request it prepares. That stores Claude's credential as a secret in the repository; Studio never sees it.
+4. In Studio: **+ → Cloud → Claude Code**, choose the repository, and describe the task.
+
+### GitHub Copilot
+
+1. Install the GitHub CLI 2.80+ and sign in to GitHub (above). It must be the browser sign-in, not a token.
+2. Make sure you have a paid Copilot plan with the cloud (coding) agent turned on at [github.com/settings/copilot](https://github.com/settings/copilot).
+3. In Studio: **+ → Cloud → GitHub Copilot**, choose the repository, and describe the task.
+
+### Grok Build (formerly Cursor)
+
+1. Create an [API key](https://grok.com/dashboard/api-keys).
+2. In Studio: **+ → Cloud → Grok Build**, open **Cloud settings**, and paste the key.
+3. Connect your GitHub account in [Cursor's cloud agent settings](https://cursor.com/docs/cloud-agents) so it can reach the repository.
 
 ### After launching
 
@@ -173,7 +177,7 @@ It asks where to place your local tracker (default `~/Documents/agent-shared/`),
 make test    # or: npm install && npm test
 ```
 
-Runs every file in `test/`, including unit tests, a full mock-Pi E2E test (`test/e2e.test.mjs`), cloud agent setup against a fake `gh` (`test/cloud-setup*.test.mjs`), and checks in headless Chrome (`test/browser.test.mjs`), with zero LLM calls. They do not build the Docker image or contact GitHub, Claude, Copilot or Cursor. The Chrome checks are skipped if it is not installed; set `CHROME_BIN` if it is somewhere unusual.
+Runs every file in `test/`, including unit tests, a full mock-Pi E2E test (`test/e2e.test.mjs`), cloud agent setup against a fake `gh` (`test/cloud-setup*.test.mjs`), and checks in headless Chrome (`test/browser.test.mjs`), with zero LLM calls. They do not contact GitHub, Claude, Copilot or Cursor. The Chrome checks are skipped if it is not installed; set `CHROME_BIN` if it is somewhere unusual.
 
 Planned UI work is in [FUTURE_IMPROVEMENTS.md](FUTURE_IMPROVEMENTS.md).
 
@@ -209,8 +213,10 @@ Cursor agents use `pi-cursor-oauth`, a third-party extension by [kenryu42](https
   - If an agent still forgets messages, run the live check above before clearing sessions. Messages shown in the chat do not prove the model received them.
 - **A cloud agent won't launch**
   - Open **+ → Cloud** and read the **Setup** list, then press **Check again** after each fix.
-- **`make gh-login` says `GH_TOKEN` is being used**
-  - Delete the `GH_TOKEN` line from `.env`, run `make docker`, and try again.
+- **`Pi is not installed or not on PATH`** (or `spawn pi ENOENT`)
+  - Install Pi (see [Quick start](#2-install-pi)), open a new terminal so `pi --version` works, then restart Studio from that terminal. If `pi` lives somewhere unusual, start Studio with `PI_BIN=/path/to/pi npm start`.
+- **`The GitHub CLI (gh) is not installed`**
+  - See [Install the GitHub CLI](#install-the-github-cli-claude-and-copilot), then press **Check again**.
 - **`Cursor integration unavailable`**
   - The bundled extension's dependency is missing, usually after pulling without installing. Run `npm install` in this folder, then use **Restart Pi**. Other agents are not affected.
 - **`SyntaxError: The requested module 'node:module' does not provide an export named 'enableCompileCache'`**

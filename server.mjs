@@ -91,6 +91,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.PI_HOST || "127.0.0.1";
 const PI_BIN = process.env.PI_BIN || "pi";
+const PI_INSTALL_COMMAND = "curl -fsSL https://pi.dev/install.sh | sh";
 const GH_BIN = process.env.PI_GH_BIN || "gh";
 const MESH_EXT = path.join(__dirname, "extensions", "agent-mesh.ts");
 const PUBLIC_HTML = path.join(__dirname, "public", "index.html");
@@ -280,7 +281,11 @@ class PiRpcAgent {
       this.running = false;
       this.status = "error";
       // Node reports a missing cwd as if the binary were missing.
-      this.lastError = fs.existsSync(this.cwd) ? err.message : `Folder not found: ${this.cwd}`;
+      this.lastError = !fs.existsSync(this.cwd)
+        ? `Folder not found: ${this.cwd}`
+        : err.code === "ENOENT"
+          ? `Pi is not installed or not on PATH. Install it with: ${PI_INSTALL_COMMAND}, then restart Pi Studio.`
+          : err.message;
       this.activity = "Could not start";
       this._failPending(err);
       broadcast("agent_update", this.summary());
@@ -1106,6 +1111,11 @@ app.get("/api/models", async (_req, res) => {
 
 app.post("/api/agents", (req, res) => {
   const body = req.body || {};
+  // Accept a folder as people paste it, and say so now if it isn't there.
+  const cwd = String(body.cwd || "").trim().replace(/^~(?=$|[\\/])/, os.homedir()) || DEFAULT_CWD;
+  if (body.cwd && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+    return res.status(400).json({ error: `Folder not found: ${cwd}` });
+  }
   const agent = spawnAgent({
     id: normalizeAgentId(body.id || body.name),
     name: body.name || "Agent",
@@ -1115,7 +1125,7 @@ app.post("/api/agents", (req, res) => {
     color: body.color || "#38bdf8",
     provider: body.provider || "",
     modelId: body.modelId || "",
-    cwd: body.cwd || DEFAULT_CWD,
+    cwd,
     tools: body.tools || "",
     noSkills: !!body.noSkills,
     noMcp: !!body.noMcp,
@@ -1567,7 +1577,6 @@ app.get("/api/cloud/setup", async (req, res) => {
     const settings = loadCloudSettings(SETTINGS_FILE);
     const steps = await cloudSetupSteps(String(req.query.source || ""), {
       repo: String(req.query.repo || ""),
-      inDocker: process.env.STUDIO_IN_DOCKER === "1",
       apiKey: String(settings.cursorApiKey || process.env.CURSOR_API_KEY || "").trim(),
       cursorApiUrl: process.env.CURSOR_CLOUD_API_URL || undefined,
       ...ghOptions(),
@@ -1576,6 +1585,45 @@ app.get("/api/cloud/setup", async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// "Sign in to GitHub" in the cloud Setup list: runs gh's browser sign-in and streams its one-time code to the page.
+let githubLogin = null;
+app.post("/api/github/login", (_req, res) => {
+  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) {
+    return res.status(400).json({
+      error: "Pi Studio was started with GH_TOKEN or GITHUB_TOKEN set, so gh would keep using that. Unset it, restart Pi Studio, then sign in.",
+    });
+  }
+  githubLogin?.kill();
+  const env = { ...process.env, PATH: SPAWN_PATH };
+  const p = spawn(GH_BIN, ["auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https"], { stdio: ["ignore", "pipe", "pipe"], env });
+  githubLogin = p;
+  let sent = false;
+  const onText = (chunk) => {
+    const text = String(chunk);
+    const code = /code(?: \(|: )([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(text)?.[1];
+    if (code && !sent) {
+      sent = true;
+      broadcast("github_login", { code, url: "https://github.com/login/device" });
+    }
+  };
+  p.stdout.on("data", onText);
+  p.stderr.on("data", onText);
+  p.on("error", (err) => {
+    if (githubLogin === p) githubLogin = null;
+    broadcast("github_login_done", {
+      ok: false,
+      error: err.code === "ENOENT" ? "The GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then restart Pi Studio." : err.message,
+    });
+  });
+  p.on("exit", (code, signal) => {
+    if (githubLogin === p) githubLogin = null;
+    if (signal) return; // Replaced by a newer sign-in.
+    if (code === 0) cloudReposCache.at = 0;
+    broadcast("github_login_done", { ok: code === 0, error: code === 0 ? "" : "GitHub sign-in did not finish. Try again." });
+  });
+  res.json({ ok: true, started: true });
 });
 
 app.get("/api/cloud/repos", async (_req, res) => {
@@ -1912,6 +1960,9 @@ const hasEnabledCloud = (cfg) =>
 const server = app.listen(PORT, HOST, () => {
   console.log(`Pi Studio running at http://${HOST}:${PORT}`);
   console.log(`Default agent cwd: ${DEFAULT_CWD}`);
+  execFile(PI_BIN, ["--version"], { env: { ...process.env, PATH: SPAWN_PATH } }, (err) => {
+    if (err?.code === "ENOENT") console.log(`\nPi is not installed or not on PATH, so agents can't start. Install it, then restart Pi Studio:\n  ${PI_INSTALL_COMMAND}`);
+  });
   const notice = cursorNotice();
   if (notice) console.log(`\n${notice.message}\n  ${notice.command}`);
   const cloudCfg = loadCloudSettings(SETTINGS_FILE);

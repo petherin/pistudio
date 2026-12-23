@@ -1,4 +1,4 @@
-// Keeps the setup instructions in step with the files they describe. Does not build the image.
+// Keeps the setup instructions in step with the files they describe.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,12 +14,4 @@ test("every make command the docs and app mention exists", () => {
     // Only commands: in backticks, at the start of a line or string, or after "run:".
     for (const [, target] of read(file).matchAll(/(?:^|[`"]|: )make ([a-z][a-z-]*)/gm)) assert.ok(targets.has(target), `${file} mentions make ${target}`);
   }
-});
-
-test("Docker is set up for GitHub sign-in that survives a rebuild", () => {
-  const docker = read("Dockerfile");
-  assert.match(docker, /cli\.github\.com\/packages/, "Debian's gh is too old for Copilot");
-  assert.match(docker, /GH_CONFIG_DIR=\/data\//, "the sign-in is kept in the data volume");
-  assert.match(read("compose.yaml"), /GH_TOKEN:[\s\S]*studio-data:\/data/);
-  assert.match(read("compose.yaml"), /CURSOR_API_KEY:/);
 });

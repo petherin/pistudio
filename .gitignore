@@ -9,5 +9,4 @@ settings.local.json.claude-tasks.json*
 .sessions/
 .DS_Store
 .env
-workspace/*
-!workspace/.gitkeep
+workspace/

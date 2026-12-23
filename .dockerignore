@@ -1,8 +1,0 @@
-.git
-.env*
-.sessions
-agents.json*
-settings.local.json*
-node_modules
-workspace
-**/.DS_Store

@@ -75,7 +75,6 @@ test("cloud agents: from setup checklist to launch, messages and limits", async 
   const settingsFile = path.join(tmp, "settings.local.json");
   const env = { ...process.env };
   delete env.CURSOR_API_KEY;
-  delete env.STUDIO_IN_DOCKER;
   const server = spawn(process.execPath, [path.join(import.meta.dirname, "..", "server.mjs")], {
     env: { ...env, PORT: String(port), PI_BIN: path.join(tmp, "pi.mjs"), PI_GH_BIN: path.join(tmp, "gh.mjs"), PI_ROSTER_FILE: path.join(tmp, "agents.json"), PI_SETTINGS_FILE: settingsFile, PI_SESSIONS_ROOT: path.join(tmp, "sessions"), PI_CODING_AGENT_DIR: tmp, PI_AUTH_FILE: path.join(tmp, "auth.json"), PI_DEFAULT_CWD: tmp, CURSOR_CLOUD_API_URL: `http://127.0.0.1:${cursor.address().port}` },
     stdio: "ignore",
@@ -121,6 +120,15 @@ test("cloud agents: from setup checklist to launch, messages and limits", async 
       assert.equal(res.status, 400);
       assert.match(res.error, /install-github-app/);
       assert.equal(gh().issue, undefined, "no issue is left behind");
+    });
+
+    await t.test("a local agent takes a repository folder, and a wrong path is refused at once", async () => {
+      const bad = await post("/api/agents", { name: "Lost", cwd: path.join(tmp, "nope") });
+      assert.equal(bad.status, 400);
+      assert.match(bad.error, /Folder not found/);
+      const good = await post("/api/agents", { name: "Found", cwd: `  ${tmp}  ` });
+      assert.equal(good.status, 201);
+      assert.equal(good.agent.cwd, tmp);
     });
 
     let id;

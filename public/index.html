@@ -771,7 +771,7 @@
             <span class="legend">Character</span>
             <input type="hidden" id="new-avatar" /><input type="hidden" id="new-custom-avatar" />
             <div id="new-avatar-grid" class="avatar-grid" role="group" aria-label="Character"></div>
-            <label class="field"><span>Folder</span><input id="new-cwd" class="input" placeholder="Default workspace" autocomplete="off" /></label>
+            <label class="field"><span>Folder <span class="hint">the repository this agent works in</span></span><input id="new-cwd" class="input" placeholder="e.g. ~/code/my-repo" autocomplete="off" /></label>
             <input type="hidden" id="new-provider" /><input type="hidden" id="new-model" />
             <label class="field"><span>Model</span><button type="button" id="btn-new-model" class="input picker" popovertarget="pop-new-model"><span id="new-model-label">Pi default</span><svg class="i"><use href="#i-down"/></svg></button></label>
             <label class="field"><span>Instructions <span class="hint">optional</span></span><textarea id="new-prompt" class="input" rows="3" placeholder="Focus on Go security reviews. Use the pr-review skill."></textarea></label>
@@ -2444,13 +2444,26 @@
           s.detail ? `<div>${escapeHtml(s.detail)}</div>` : ""}${
           s.command ? `<div><code>${escapeHtml(s.command)}</code></div>` : ""}${
           s.link ? `<div><a href="${escapeHtml(s.link)}" target="_blank" rel="noopener noreferrer">Open the page ↗</a></div>` : ""}${
-          s.action === "settings" ? `<div><button type="button" class="btn sm" data-cloud-settings>Open Cloud settings</button></div>` : ""}</li>`).join("");
+          s.action === "settings" ? `<div><button type="button" class="btn sm" data-cloud-settings>Open Cloud settings</button></div>` : ""}${
+          s.action === "github-login" ? `<div><button type="button" class="btn sm primary" data-github-login>Sign in to GitHub</button></div><div data-github-login-status></div>` : ""}</li>`).join("");
       } catch (err) {
         if (run === setupRun) summary.textContent = `Setup: couldn't check (${err.message})`;
       }
     }
     $("btn-cloud-setup-check").onclick = checkCloudSetup;
-    $("cloud-setup-steps").onclick = (e) => {
+    function githubLoginStatus(html) {
+      for (const el of document.querySelectorAll("[data-github-login-status]")) el.innerHTML = html;
+    }
+    $("cloud-setup-steps").onclick = async (e) => {
+      if (e.target.closest("[data-github-login]")) {
+        githubLoginStatus("Starting GitHub sign-in…");
+        try {
+          await post("/api/github/login", {});
+        } catch (err) {
+          githubLoginStatus(escapeHtml(err.message));
+        }
+        return;
+      }
       if (!e.target.closest("[data-cloud-settings]")) return;
       $("dlg-add").close();
       $("btn-cloud").click();
@@ -3138,6 +3151,18 @@
       log.hidden = false;
       log.insertAdjacentHTML("beforeend", escapeHtml(d.text).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`));
       log.scrollTop = log.scrollHeight;
+    });
+    on("github_login", ({ code, url }) => {
+      githubLoginStatus(`Enter code <code>${escapeHtml(code)}</code> at <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)} ↗</a>, then approve. This updates by itself.`);
+    });
+    on("github_login_done", ({ ok, error }) => {
+      githubLoginStatus(ok ? "Signed in." : escapeHtml(error || "GitHub sign-in did not finish."));
+      toast(ok ? "Signed in to GitHub" : error || "GitHub sign-in did not finish");
+      if (ok && $("dlg-add").open && addMode === "cloud") {
+        cloudReposLoaded = false;
+        checkCloudSetup();
+        loadCloudRepos();
+      }
     });
     on("auth_done", (d) => {
       toast(d.ok ? `Signed in to ${d.provider}${restartHint(d.provider)}` : `Could not sign in to ${d.provider}`);

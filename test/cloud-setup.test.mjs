@@ -20,7 +20,7 @@ test("Cursor: the key is tested without being returned", async () => {
 });
 
 test("Copilot: an access token is not enough, and old gh is flagged", async () => {
-  const pat = await cloudSetupSteps("copilot", { inDocker: true, execGh: gh({ "api user": "me", "--version": "gh version 2.46.0", "auth token": "github_pat_x" }) });
+  const pat = await cloudSetupSteps("copilot", { execGh: gh({ "api user": "me", "--version": "gh version 2.46.0", "auth token": "github_pat_x" }) });
   assert.deepEqual(states(pat), ["todo", "todo", "check"]);
   const browser = await cloudSetupSteps("copilot", { execGh: gh({ "api user": "me", "--version": "gh version 2.97.0", "auth token": "gho_dummy" }) });
   assert.deepEqual(states(browser), ["done", "done", "check"]);
@@ -38,4 +38,19 @@ test("Claude: sign-in first, then the workflow on the chosen repository", async 
     },
   });
   assert.deepEqual(states(missing), ["done", "todo"]);
+});
+
+test("a missing GitHub CLI asks to install it, with a command for the platform", async () => {
+  const noGh = async () => {
+    throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
+  };
+  const claude = await cloudSetupSteps("claude", { execGh: noGh, platform: "darwin" });
+  assert.equal(claude[0].title, "Install the GitHub CLI");
+  assert.equal(claude[0].command, "brew install gh");
+  assert.match(claude[1].detail, /Install the GitHub CLI first/);
+  const copilot = await cloudSetupSteps("copilot", { execGh: noGh, platform: "linux" });
+  assert.deepEqual(states(copilot), ["todo", "todo", "check"]);
+  assert.equal(copilot[0].title, "Install the GitHub CLI");
+  assert.equal(copilot[0].command, undefined);
+  assert.equal(copilot[0].link, "https://cli.github.com");
 });
