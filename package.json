@@ -1,5 +1,5 @@
 {
-  "name": "pi-studio",
+  "name": "pistudio",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -18,5 +18,15 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "express": "^5.1.0"
-  }
+  },
+  "bin": {
+    "pistudio": "server.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "lib",
+    "public",
+    "extensions",
+    "vendor"
+  ]
 }

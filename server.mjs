@@ -15,6 +15,7 @@ import express from "express";
 import { isDirectLocalRequest } from "./lib/local-only.mjs";
 import { PeerRelayPolicy } from "./lib/peer-relay-policy.mjs";
 import { RelayApprovals } from "./lib/relay-approvals.mjs";
+import { dataDir, isPackageInstall } from "./lib/data-dir.mjs";
 
 import { appendDelta, consumeJsonlChunk, finishToolCall, normalizeHistoryMessages, replyText, syncParts, takeQueued } from "./lib/rpc-parser.mjs";
 import { listModels, selectAgentModel, toModels } from "./lib/models.mjs";
@@ -101,9 +102,11 @@ const MESH_EXT = path.join(__dirname, "extensions", "agent-mesh.ts");
 const PUBLIC_HTML = path.join(__dirname, "public", "index.html");
 const PUBLIC_FAVICON = path.join(__dirname, "public", "favicon.svg");
 const DEFAULT_CWD = process.env.PI_DEFAULT_CWD || process.cwd();
-const SESSIONS_ROOT = process.env.PI_SESSIONS_ROOT || path.join(__dirname, ".sessions");
-const ROSTER_FILE = process.env.PI_ROSTER_FILE || path.join(__dirname, "agents.json");
-const SETTINGS_FILE = process.env.PI_SETTINGS_FILE || path.join(__dirname, "settings.local.json");
+const DATA_DIR = dataDir(__dirname);
+const SESSIONS_ROOT = process.env.PI_SESSIONS_ROOT || path.join(DATA_DIR, ".sessions");
+const ROSTER_FILE = process.env.PI_ROSTER_FILE || path.join(DATA_DIR, "agents.json");
+const SETTINGS_FILE = process.env.PI_SETTINGS_FILE || path.join(DATA_DIR, "settings.local.json");
+if (isPackageInstall(__dirname)) fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 const PI_AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 const AUTH_FILE = process.env.PI_AUTH_FILE || path.join(PI_AGENT_DIR, "auth.json");
 
@@ -1128,6 +1131,8 @@ function spawnAgent(cfg, { persist = true } = {}) {
 
 const app = express();
 app.disable("x-powered-by");
+// Express refuses files under a hidden folder by default, and npx installs Studio in ~/.npm.
+const SEND_FROM_ANYWHERE = { dotfiles: "allow" };
 const ALLOWED_ORIGINS = new Set([`http://${HOST}:${PORT}`, `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const isLoopback = (addr) => addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 app.use((req, res, next) => {
@@ -1160,11 +1165,11 @@ app.use(["/api/peer", "/api/peers"], (_req, res, next) => {
 app.use(express.json({ limit: "10mb" }));
 
 app.get("/favicon.svg", (_req, res) => {
-  res.type("image/svg+xml").sendFile(PUBLIC_FAVICON);
+  res.type("image/svg+xml").sendFile(PUBLIC_FAVICON, SEND_FROM_ANYWHERE);
 });
 
 app.get("/", (_req, res) => {
-  res.sendFile(PUBLIC_HTML);
+  res.sendFile(PUBLIC_HTML, SEND_FROM_ANYWHERE);
 });
 
 app.get("/api/events", (req, res) => {
