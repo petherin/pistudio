@@ -9,7 +9,7 @@ Visual multi-agent UI backed by real `pi --mode rpc` subprocesses.
 
 ![Pi Studio walkthrough: adding two agents called Scout and Reviewer on different models, asking Scout about a bug, Scout messaging Reviewer for a second opinion, answering Scout's question, then the slash commands, the Work panel and the light theme](docs/demo.gif)
 
-*The app and the messages between agents are real. The agents' replies and the Work panel's tickets are made up for the recording. After changing the UI, re-record with `node scripts/record-demo.mjs` (needs Google Chrome and Docker).*
+*The app and the messages between agents are real. The agents' replies and the Work panel's tickets are made up.*
 
 ## Quick start
 
