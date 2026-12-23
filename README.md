@@ -59,7 +59,7 @@ With [git](https://git-scm.com) installed, one command fetches and starts it:
 npx github:petherin/pistudio
 ```
 
-Run it from the folder you want new agents to start in, then open **http://127.0.0.1:4173**. Press `Ctrl+C` to stop it. It saves your agents, settings and chats in `~/.pistudio`, so they survive updates. npm may keep using the copy it already downloaded; to get the latest, run `npx github:petherin/pistudio#main` after `npm cache clean --force`.
+Run it from the folder you want new agents to start in, then open **http://127.0.0.1:4173**. Press `Ctrl+C` to stop it. It saves your agents, settings and chats in `~/.pistudio`, so they survive updates. Run the same command again to get the latest version.
 
 Or clone it, if you want to change the code:
 
@@ -74,7 +74,7 @@ make run        # same as: npm install && npm start
 ### Stop and restart
 
 - **Stop:** press `Ctrl+C` in the terminal running Studio. This also stops its agents.
-- **Restart:** in the Pi Studio folder, run `make run` (or `npm start`) again, then reload the page. Your agents and their chats come back.
+- **Restart:** run `npx github:petherin/pistudio` again (or, in a clone, `make run` or `npm start`), then reload the page. Your agents and their chats come back.
 - **Restart after a change:** restart Studio after installing or updating Pi, Node or the GitHub CLI, changing `GH_TOKEN`, or pulling new code (`git pull`, then `make run`, which also runs `npm install`).
 - **Restart one agent:** use **Restart Pi** in that agent's chat `…` menu. Studio keeps running.
 
