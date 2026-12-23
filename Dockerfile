@@ -2,7 +2,14 @@ FROM node:24-trixie-slim
 
 # Tools the agents and the Cloud panel use. socat is explained at CMD.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl fd-find gh git openssh-client ripgrep socat \
+  && apt-get install -y --no-install-recommends ca-certificates curl fd-find git openssh-client ripgrep socat \
+  && rm -rf /var/lib/apt/lists/*
+
+# gh comes from GitHub's own repository: Debian's is too old for Copilot tasks.
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends gh \
   && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g @earendil-works/pi-coding-agent@1.11.0
@@ -22,7 +29,8 @@ ENV PORT=4173 \
     PI_ROSTER_FILE=/data/agents.json \
     PI_SESSIONS_ROOT=/data/sessions \
     PI_SETTINGS_FILE=/data/settings.local.json \
-    PI_DEFAULT_CWD=/workspace
+    PI_DEFAULT_CWD=/workspace \
+    GH_CONFIG_DIR=/data/gh
 
 USER node
 EXPOSE 8080

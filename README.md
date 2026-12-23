@@ -37,7 +37,8 @@ Node and Pi are inside the image, so you do not need to install either.
 
 ```bash
 make docker                          # build, start and print the address
-make login                           # sign in to GitHub Copilot
+make login                           # sign local agents in to GitHub Copilot
+make gh-login                        # sign in to GitHub for cloud agents
 make login-key PROVIDER=anthropic    # or save an API key
 make logs                            # follow the server's messages
 make stop                            # stop; saved data is kept
@@ -47,11 +48,11 @@ make stop                            # stop; saved data is kept
 
 Use **Restart Pi** on any agent that was running before you signed in.
 
-Without `make`, use `docker compose up -d --build`, `docker compose logs -f studio`, `docker compose down`, and `docker compose exec studio pi auth login <provider> --no-browser` (or `--api-key`).
+Without `make`, use `docker compose up -d --build`, `docker compose logs -f studio`, `docker compose down`, and `docker compose exec studio pi auth login <provider> --no-browser` (or `--api-key`). `make gh-login` is `docker compose exec studio gh auth login --web`.
 
 - **Your code:** agents work in `/workspace`, which is `./workspace` on your machine. To use another folder: `make docker WORKSPACE=/path/to/project`.
 - **Other sign-ins:** for Cursor, use **Providers → cursor → Sign in** and follow the link in the log. You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in a `.env` file.
-- **Cloud agents:** set `GH_TOKEN` for GitHub and `CURSOR_API_KEY` for Cursor.
+- **Cloud agents:** run `make gh-login`, or add keys to a `.env` file. See [Cloud agents](#cloud-agents).
 - **Saved data:** agents, chats and sign-ins are kept in the `studio-data` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
 - **Another port:** `make docker STUDIO_PORT=4174`.
 - **Linux:** the container runs as user ID 1000, which needs write access to your workspace folder.
@@ -101,7 +102,47 @@ make run    # or: npm install && npm start
   - **Edit agent** (in the same menu) to customize name, role, character/image, color, `cwd`, `--tools`, and system prompt
 - **Agent-to-agent comms** — every sprite loads `extensions/agent-mesh.ts` (`list_agents` + `message_agent`). Click **Run demo** in the **Between agents** panel to watch two sprites talk to each other.
 - **Optional Work panel** — read-only view of a local markdown ticket tracker (**Resume Here** + **Summary Board**), configured per machine in gitignored `settings.local.json`.
-- **Optional Cloud agents** — click **Cloud** in the top bar to surface GitHub Copilot Coding Agent PRs (using your local `gh` login) and Cursor Cloud Agents (using `CURSOR_API_KEY` or a local key in gitignored `settings.local.json`) as sprites on the mat, view their comments/conversations, open their PRs, and send follow-ups.
+- **Optional Cloud agents** — launch Claude Code, GitHub Copilot or Grok Build agents from **+ → Cloud**, watch them on the mat, read their replies, open their pull requests and send follow-ups. See [Cloud agents](#cloud-agents).
+
+## Cloud agents
+
+Click **+**, choose **Cloud**, and pick a provider. The **Setup** list shows what is done and what is left, with the link or command for each step. **?** means Studio can't check that step, so check it yourself.
+
+| Provider | What you need | How Studio starts a task |
+|---|---|---|
+| **Claude Code** | A Claude subscription or API key, GitHub sign-in, and Claude added to the repository | Creates an issue that mentions `@claude` |
+| **GitHub Copilot** | A paid Copilot plan with the cloud agent on, GitHub CLI 2.80 or later, and a **browser** sign-in to GitHub | `gh agent-task create` |
+| **Grok Build** (formerly Cursor) | An [API key](https://grok.com/dashboard/api-keys) pasted into **Cloud** settings, and your GitHub account connected there | The Cursor Cloud Agents API |
+
+**Add Claude to a repository (once):** run `claude` in a copy of it on your machine, type `/install-github-app`, choose the `@claude` workflow, and merge the pull request it prepares. It stores Claude's own credential as a secret in that repository; Studio never sees it.
+
+### Signing in to GitHub
+
+One sign-in covers Claude and Copilot.
+
+- **On your machine:** `gh auth login`.
+- **In Docker, through the browser:** `make gh-login`, then follow the printed code and link. The sign-in is saved in the `studio-data` volume.
+- **In Docker, with a token (Claude only):** add `GH_TOKEN=...` to `.env` and run `make docker`. Use a fine-grained token for your repository with Issues and Pull requests read and write, and Contents read-only.
+
+`GH_TOKEN` takes priority over a browser sign-in, and Copilot rejects it. To use Copilot, delete that line, run `make docker`, then `make gh-login`.
+
+A browser sign-in can generally reach every repository your account can, and agents inside the container can use it. A fine-grained token can be limited to one repository.
+
+### After launching
+
+- **Claude** appears on the mat at once. Open it to read replies and send follow-ups. When it has pushed changes, click **Create PR**.
+- **Copilot** appears when its draft pull request does.
+- **Grok Build** appears at once.
+
+### Messages between agents
+
+Local and cloud agents can all message each other.
+
+- A message to a GitHub agent is a comment, and each one starts a new run that counts against your plan. Comments on a public repository are public, including what a local agent writes.
+- A GitHub agent answers with a line starting `to:<agent>:`. A local agent's answer to that is posted back only if the GitHub agent wrote `ask:<agent>:` instead.
+- Replies are not instant: GitHub has to start Claude for each message, which often takes a minute or so. Claude decides what to say, and may choose not to answer.
+- Studio pauses automatic messages to a cloud agent after three, until you write to it yourself.
+- Messages from a paired teammate's agents are not forwarded automatically.
 
 ## Peer pairing safety
 
@@ -132,7 +173,7 @@ It asks where to place your local tracker (default `~/Documents/agent-shared/`),
 make test    # or: npm install && npm test
 ```
 
-Runs unit tests (`test/pi-studio.test.mjs`), a full mock-Pi E2E test (`test/e2e.test.mjs`), and checks in headless Chrome (`test/browser.test.mjs`) with zero LLM calls. The Chrome checks are skipped if it is not installed; set `CHROME_BIN` if it is somewhere unusual.
+Runs every file in `test/`, including unit tests, a full mock-Pi E2E test (`test/e2e.test.mjs`), cloud agent setup against a fake `gh` (`test/cloud-setup*.test.mjs`), and checks in headless Chrome (`test/browser.test.mjs`), with zero LLM calls. They do not build the Docker image or contact GitHub, Claude, Copilot or Cursor. The Chrome checks are skipped if it is not installed; set `CHROME_BIN` if it is somewhere unusual.
 
 Planned UI work is in [FUTURE_IMPROVEMENTS.md](FUTURE_IMPROVEMENTS.md).
 
@@ -166,6 +207,10 @@ Cursor agents use `pi-cursor-oauth`, a third-party extension by [kenryu42](https
 - **Cursor forgets earlier messages, denies using tools, fails after one reply with `Connect error failed_precondition`, or runs updates together (`...the code first.Now I'll...`)**
   - The agent is using a `pi-cursor-oauth` 0.2.0 without every fix. Run the command in [Cursor extension](#cursor-extension), then use **Restart Pi** on each Cursor agent. Replies saved before the fix keep joined text and have no record of the tools they used.
   - If an agent still forgets messages, run the live check above before clearing sessions. Messages shown in the chat do not prove the model received them.
+- **A cloud agent won't launch**
+  - Open **+ → Cloud** and read the **Setup** list, then press **Check again** after each fix.
+- **`make gh-login` says `GH_TOKEN` is being used**
+  - Delete the `GH_TOKEN` line from `.env`, run `make docker`, and try again.
 - **`Cursor integration unavailable`**
   - The bundled extension's dependency is missing, usually after pulling without installing. Run `npm install` in this folder, then use **Restart Pi**. Other agents are not affected.
 - **`SyntaxError: The requested module 'node:module' does not provide an export named 'enableCompileCache'`**

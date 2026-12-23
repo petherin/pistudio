@@ -56,10 +56,23 @@ import {
   listGithubBranches,
   cloudAgentSummary,
 } from "./lib/cloud-agents.mjs";
+import { cloudSetupSteps } from "./lib/cloud-setup.mjs";
+import {
+  checkClaudeSetup,
+  fetchClaudeTask,
+  sendClaudeTaskFollowup,
+  issueNumberFromUrl,
+  loadClaudeTasks,
+  saveClaudeTasks,
+  quietMentions,
+  normalizeClaudeTask,
+} from "./lib/claude-tasks.mjs";
 import {
   parseCloudAskDirectives,
   resolveAgentTarget,
   formatCloudRelayPreamble,
+  AutoRelayBudget,
+  relayReplyHint,
   mentionsAnyAgent,
   extractRelayHop,
   MAX_CLOUD_RELAY_HOPS,
@@ -615,6 +628,8 @@ let cloudSyncQueue = Promise.resolve();
 const peerManager = new PeerPairingManager(SETTINGS_FILE);
 const peerRelayPolicy = new PeerRelayPolicy(`${SETTINGS_FILE}.peer-relay.json`);
 const relayedCloudMessageIds = new Set();
+const autoRelayBudget = new AutoRelayBudget();
+const AUTO_RELAY_PAUSED = "Not sent: automatic messages to this cloud agent are paused to stop a loop. Do not retry; a person can message it from Pi Studio.";
 const seededCloudAgents = new Set();
 const allAgentSummaries = () => [
   ...[...agents.values()].map((a) => a.summary()),
@@ -643,7 +658,14 @@ function findPeerConnection(peerId) {
   return loadPeerSettings(SETTINGS_FILE).connections.find((c) => c.id === peerId) || null;
 }
 
+const CLAUDE_TASKS_FILE = `${SETTINGS_FILE}.claude-tasks.json`;
+const ghOptions = () => ({ ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } });
+
 async function fetchCloudConversation(cloud, settings) {
+  if (cloud.cloudSource === "claude" && cloud.cloudMeta?.issueNumber) {
+    const task = { repo: cloud.cloudMeta.repo, number: cloud.cloudMeta.issueNumber };
+    return (await fetchClaudeTask(task, ghOptions())).agent;
+  }
   if (cloud.cloudSource === "copilot" || cloud.cloudSource === "claude") {
     return await fetchGithubPrConversation(cloud, { ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } });
   }
@@ -663,9 +685,16 @@ async function fetchCloudConversation(cloud, settings) {
   throw new Error(`Unsupported cloud source: ${cloud.cloudSource}`);
 }
 
+// GitHub takes a little while to start Claude, so look often just after writing to it.
+const CLAUDE_CHECKS_MS = [15_000, 25_000, 35_000, 50_000, 70_000, 100_000, 150_000];
+const isGithubAgent = (a) => a.cloudSource === "claude" || a.cloudSource === "copilot";
+
 async function sendToCloudAgent(cloud, text, settings) {
   let updated;
-  if (cloud.cloudSource === "copilot" || cloud.cloudSource === "claude") {
+  if (isGithubAgent(cloud)) text = quietMentions(text);
+  if (cloud.cloudSource === "claude" && cloud.cloudMeta?.issueNumber) {
+    updated = await sendClaudeTaskFollowup(cloud, text, ghOptions());
+  } else if (cloud.cloudSource === "copilot" || cloud.cloudSource === "claude") {
     updated = await sendGithubPrFollowup(cloud, text, { ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } });
   } else if (cloud.cloudSource === "cursor") {
     updated = await sendCursorCloudFollowup(cloud, text, settings);
@@ -682,6 +711,8 @@ async function sendToCloudAgent(cloud, text, settings) {
   }
   updated.x = cloud.x;
   updated.y = cloud.y;
+  // Claude answers in under a minute, so look again before the regular sync.
+  if (isGithubAgent(cloud)) for (const ms of CLAUDE_CHECKS_MS) setTimeout(() => syncCloudAgents().catch(() => {}), ms).unref();
   cloudAgents.set(cloud.id, updated);
   broadcast("agent_update", cloudAgentSummary(updated));
   broadcast("cloud_messages", { agentId: cloud.id, messages: updated.messages });
@@ -730,10 +761,16 @@ async function processCloudRelays(cloud, settings) {
       broadcast("mesh_event", entry);
       try {
         if (target.kind === "cloud") {
+          if (!autoRelayBudget.take(target.id)) {
+            entry.reply = AUTO_RELAY_PAUSED;
+            entry.status = "error";
+            broadcast("mesh_event", entry);
+            continue;
+          }
           const hopTag = `[Relay hop ${nextHop}/${MAX_CLOUD_RELAY_HOPS}]`;
           const forwarded =
             `[Message from cloud agent "${cloud.name}" (${cloud.id})] ${hopTag}:\n${ask.message}` +
-            `\n\n(To reply to ${cloud.name}, include \`@ask[${cloud.id}]: <your reply>\` in your response.)`;
+            `\n\n${relayReplyHint(cloud.name, cloud.id, { github: isGithubAgent(target) })}`;
           await sendToCloudAgent(target, forwarded, settings);
           entry.reply = `Relayed to ${target.name} (${target.cloudMeta?.sourceLabel || "Cloud"}).`;
           entry.status = "done";
@@ -743,11 +780,15 @@ async function processCloudRelays(cloud, settings) {
             `[Message from cloud agent "${cloud.name}" (${cloud.id})]:\n${ask.message}`,
             { fromLabel: cloud.name }
           );
-          await sendToCloudAgent(
-            cloud,
-            `[Reply from local agent "${target.name}" (${target.id})]:\n${reply}`,
-            settings
-          );
+          // For a GitHub agent every post starts a new run, so only answer a real question.
+          const oneWay = isGithubAgent(cloud) && !ask.expectsReply;
+          if (!oneWay && autoRelayBudget.take(cloud.id)) {
+            await sendToCloudAgent(
+              cloud,
+              `[Reply from local agent "${target.name}" (${target.id})]:\n${reply}`,
+              settings
+            );
+          }
           entry.reply = reply;
           entry.status = "done";
           broadcast("mesh_event", entry);
@@ -792,9 +833,30 @@ async function runCloudSync() {
     }
   }
   if (settings.claudeEnabled) {
+    // Pull requests that already have an agent because Studio launched their issue.
+    const taskPrs = new Set();
+    const closed = [];
+    for (const task of loadClaudeTasks(CLAUDE_TASKS_FILE)) {
+      try {
+        const result = await fetchClaudeTask(task, ghOptions());
+        if (result.closed) closed.push(task);
+        else discovered.push(result.agent);
+        const { repo, prNumber } = result.agent.cloudMeta;
+        if (prNumber) taskPrs.add(`${repo}#${prNumber}`.toLowerCase());
+      } catch (err) {
+        // A deleted issue will never load again, so forget it.
+        if (/HTTP (404|410)/.test(err?.message)) closed.push(task);
+        else errors.claude = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (closed.length) {
+      const done = new Set(closed.map((t) => `${t.repo}#${t.number}`));
+      saveClaudeTasks(CLAUDE_TASKS_FILE, loadClaudeTasks(CLAUDE_TASKS_FILE).filter((t) => !done.has(`${t.repo}#${t.number}`)));
+    }
     try {
       const list = await listClaudeCloudAgents(settings, { ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } });
       for (const item of list) {
+        if (taskPrs.has(`${item.cloudMeta.repo}#${item.cloudMeta.prNumber}`.toLowerCase())) continue;
         try {
           const full = await fetchGithubPrConversation(item, { ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } });
           full.x = item.x;
@@ -1153,8 +1215,9 @@ app.post("/api/agents/:id/prompt", async (req, res) => {
     let outgoing = String(body.message);
     const allTargets = [...agents.values(), ...cloudAgents.values()];
     if (allTargets.length > 1 && mentionsAnyAgent(outgoing, allTargets, cloud.id)) {
-      outgoing += formatCloudRelayPreamble(allTargets, cloud.id);
+      outgoing += formatCloudRelayPreamble(allTargets, cloud.id, { github: isGithubAgent(cloud) });
     }
+    autoRelayBudget.reset(cloud.id);
     const updated = await sendToCloudAgent(cloud, outgoing, settings);
     return res.json({ ok: true, agent: cloudAgentSummary(updated), messages: updated.messages });
   }
@@ -1326,12 +1389,18 @@ app.post("/api/mesh/send", async (req, res) => {
   broadcast("mesh_event", entry);
   try {
     if (cloudTarget) {
+      if (!autoRelayBudget.take(cloudTarget.id)) {
+        entry.reply = AUTO_RELAY_PAUSED;
+        entry.status = "error";
+        broadcast("mesh_event", entry);
+        return res.json({ ok: false, error: AUTO_RELAY_PAUSED });
+      }
       const settings = loadCloudSettings(SETTINGS_FILE);
       const bridgedText =
         `[Message from local agent "${from?.name || body.from}" (${body.from})]:\n${body.message}` +
-        `\n\n(To reply to ${from?.name || body.from}, include \`@ask[${body.from}]: <your reply>\` in your response.)`;
+        `\n\n${relayReplyHint(from?.name || body.from, body.from, { github: isGithubAgent(cloudTarget) })}`;
       await sendToCloudAgent(cloudTarget, bridgedText, settings);
-      const reply = `Delivered follow-up to cloud agent "${cloudTarget.name}" (${cloudTarget.cloudMeta?.sourceLabel || "Cloud"}). It works asynchronously; any @ask[${body.from}]: reply will be relayed back by Pi Studio.`;
+      const reply = `Delivered follow-up to cloud agent "${cloudTarget.name}" (${cloudTarget.cloudMeta?.sourceLabel || "Cloud"}). It works asynchronously; any reply addressed to you will be relayed back by Pi Studio.`;
       entry.reply = reply;
       entry.status = "done";
       broadcast("mesh_event", entry);
@@ -1493,6 +1562,22 @@ app.post("/api/cloud/sync", async (_req, res) => {
 const cloudReposCache = { at: 0, repos: [] };
 const cloudBranchesCache = new Map();
 
+app.get("/api/cloud/setup", async (req, res) => {
+  try {
+    const settings = loadCloudSettings(SETTINGS_FILE);
+    const steps = await cloudSetupSteps(String(req.query.source || ""), {
+      repo: String(req.query.repo || ""),
+      inDocker: process.env.STUDIO_IN_DOCKER === "1",
+      apiKey: String(settings.cursorApiKey || process.env.CURSOR_API_KEY || "").trim(),
+      cursorApiUrl: process.env.CURSOR_CLOUD_API_URL || undefined,
+      ...ghOptions(),
+    });
+    res.json({ steps });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.get("/api/cloud/repos", async (_req, res) => {
   try {
     if (Date.now() - cloudReposCache.at > 60_000 || !cloudReposCache.repos.length) {
@@ -1554,9 +1639,12 @@ app.post("/api/cloud/launch", async (req, res) => {
       broadcast("agent_added", summary);
       return res.status(201).json({ ok: true, source: "cursor", agent: summary });
     }
+    // Tell GitHub agents who else is on the mat, so they can talk from the start.
+    const githubPrompt = () =>
+      quietMentions(`${String(body.prompt || "").trim()}${formatCloudRelayPreamble([...agents.values(), ...cloudAgents.values()], "", { github: true })}`);
     if (source === "copilot") {
       const result = await launchCopilotCloudAgent(
-        { prompt: body.prompt, repo: body.repo, ref: body.ref },
+        { prompt: String(body.prompt || "").trim() && githubPrompt(), repo: body.repo, ref: body.ref },
         { ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } }
       );
       const cfg = loadCloudSettings(SETTINGS_FILE);
@@ -1568,11 +1656,34 @@ app.post("/api/cloud/launch", async (req, res) => {
       return res.status(201).json({ ok: true, source: "copilot", ...result });
     }
     if (source === "claude") {
+      await checkClaudeSetup(body.repo, ghOptions());
       const result = await launchClaudeCloudAgent(
-        { title: body.title, prompt: body.prompt, repo: body.repo },
-        { ghBin: GH_BIN, env: { ...process.env, PATH: SPAWN_PATH } }
+        { title: body.title || String(body.prompt || "").trim().split("\n")[0].slice(0, 80), prompt: String(body.prompt || "").trim() && githubPrompt(), repo: body.repo },
+        ghOptions()
       );
-      return res.status(201).json({ ok: true, source: "claude", ...result });
+      const cfg = loadCloudSettings(SETTINGS_FILE);
+      if (!cfg.claudeEnabled) saveCloudSettings(SETTINGS_FILE, { ...cfg, claudeEnabled: true });
+      const number = issueNumberFromUrl(result.issueUrl);
+      if (!number) return res.status(201).json({ ok: true, source: "claude", ...result });
+      const task = { repo: result.repo, number, title: result.title, prompt: String(body.prompt || ""), createdAt: new Date().toISOString() };
+      saveClaudeTasks(CLAUDE_TASKS_FILE, [...loadClaudeTasks(CLAUDE_TASKS_FILE), task]);
+      const created = normalizeClaudeTask(task);
+      const localsNow = [...agents.values()];
+      const spot = findFreeSpriteSpot(
+        [...localsNow, ...cloudAgents.values()],
+        localsNow.length ? Math.max(...localsNow.map((a) => a.x || 200)) + 235 : 220,
+        localsNow.length ? Math.min(...localsNow.map((a) => a.y || 200)) : 200
+      );
+      created.x = spot.x;
+      created.y = spot.y;
+      cloudAgents.set(created.id, created);
+      const summary = cloudAgentSummary(created);
+      broadcast("agent_added", summary);
+      // Nothing here is old history, so the first reply should be relayed.
+      seededCloudAgents.add(created.id);
+      // Claude usually replies within a minute, sooner than the regular sync.
+      for (const ms of CLAUDE_CHECKS_MS) setTimeout(() => syncCloudAgents().catch(() => {}), ms).unref();
+      return res.status(201).json({ ok: true, source: "claude", ...result, agent: summary });
     }
     return res.status(400).json({ error: 'source must be "cursor", "copilot", or "claude"' });
   } catch (err) {

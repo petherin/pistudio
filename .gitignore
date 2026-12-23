@@ -5,6 +5,7 @@ settings.local.json
 settings.local.json.tmp
 settings.local.json.peer-relay.json
 settings.local.json.peer-relay.json.tmp
+settings.local.json.claude-tasks.json*
 .sessions/
 .DS_Store
 .env

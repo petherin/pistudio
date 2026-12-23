@@ -8,6 +8,9 @@ Last sweep: 22 December 2026, from reading the UI code, the server, and Pi's RPC
 
 - [x] **Model picker in Add agent.** Choose from a searchable list instead of typing the provider and model ID.
 - [x] **Text selection while streaming.** Selected text and clicks survive while a reply is still arriving.
+- [x] **Cloud setup checklist.** Add agent shows what each cloud provider still needs.
+- [x] **Claude tasks on the mat at once.** Launched tasks show replies and a Create PR link without waiting for a pull request.
+- [x] **Stop relay loops.** Automatic messages to a cloud agent pause after three.
 - [x] **Read-only Work panel.** View a local markdown ticket tracker's "Resume Here" and "Summary Board" sections inside Studio, with the file path stored in gitignored `settings.local.json`.
 - [x] **Phase 1 — Local-only cloud agent sprites.** Show GitHub Copilot Coding Agent PRs (via local `gh` CLI) and Cursor Cloud Agents (via Cursor's Cloud Agents API) on the mat alongside local Pi agents, with status, PR/Cursor links, conversation history, and follow-up replies.
 

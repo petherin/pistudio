@@ -563,6 +563,8 @@
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
       .beam .flow { stroke-dasharray: 1 20; }
     }
+    .cloud-setup ol { margin: 8px 0; padding-left: 18px; display: grid; gap: 8px; font-size: 13px; }
+    .cloud-setup code { user-select: all; }
   </style>
 </head>
 <body>
@@ -601,7 +603,7 @@
     <div class="toolbar">
       <input id="mat-filter" class="mat-filter" type="search" placeholder="Filter by name…" aria-label="Filter agents by person or name" autocomplete="off" />
       <button id="btn-peers" class="btn quiet" title="Pair with teammates' Pi Studios"><svg class="i"><use href="#i-peers"/></svg><span class="lbl">Peers</span></button>
-      <button id="btn-cloud" class="btn quiet" title="Connect cloud agents (GitHub Copilot, Cursor)"><svg class="i"><use href="#i-cloud"/></svg><span class="lbl">Cloud</span></button>
+      <button id="btn-cloud" class="btn quiet" title="Connect cloud agents (Claude Code, GitHub Copilot, Grok Build)"><svg class="i"><use href="#i-cloud"/></svg><span class="lbl">Cloud</span></button>
       <button id="btn-work" class="btn quiet" title="View ongoing work tracker"><svg class="i"><use href="#i-work"/></svg><span class="lbl">Work</span></button>
       <button id="btn-auth" class="btn quiet" title="Sign in to model providers"><svg class="i"><use href="#i-key"/></svg><span class="lbl">Providers</span></button>
       <button id="btn-theme" class="btn quiet icon"></button>
@@ -785,11 +787,16 @@
           <div id="new-cloud-fields" hidden>
             <label class="field"><span>Cloud provider</span>
               <select id="new-cloud-source" class="input">
-                <option value="cursor">Cursor Cloud Agent</option>
-                <option value="claude">Claude Code (via GitHub @claude)</option>
+                <option value="cursor">Grok Build (formerly Cursor)</option>
+                <option value="claude">Claude Code (on GitHub)</option>
                 <option value="copilot">GitHub Copilot Coding Agent</option>
               </select>
             </label>
+            <details id="cloud-setup" class="more cloud-setup">
+              <summary id="cloud-setup-summary">Setup</summary>
+              <ol id="cloud-setup-steps"></ol>
+              <button type="button" id="btn-cloud-setup-check" class="btn sm">Check again</button>
+            </details>
             <label class="field"><span>GitHub repository</span>
               <div class="combo">
                 <input id="new-cloud-repo" class="input" placeholder="Start typing to filter, or enter owner/repo" autocomplete="off" />
@@ -925,9 +932,9 @@
         </div>
         <div class="cloud-card">
           <div class="cloud-card-head">
-            <label><input type="checkbox" id="cloud-claude-enabled" />Claude Code (via GitHub PRs)</label>
+            <label><input type="checkbox" id="cloud-claude-enabled" />Claude Code (on GitHub)</label>
           </div>
-          <p class="hint">Anthropic does not expose a public cloud-session API yet, so Studio watches <code>claude/</code> PRs opened by Claude Code on the web or GitHub Actions via <code>gh</code> and posts <code>@claude</code> follow-ups.</p>
+          <p class="hint">Follows tasks you launch here and open <code>claude/</code> pull requests. Your messages are posted as <code>@claude</code> comments. To set it up, choose <b>Add agent → Cloud</b>.</p>
           <div class="cloud-fields">
             <label class="field"><span>Org / owner filter (optional)</span><input id="cloud-claude-owner" class="input" placeholder="e.g. acme-org" autocomplete="off" /></label>
             <label class="field"><span>Repo filter (optional, overrides owner)</span><input id="cloud-claude-repo" class="input" list="cloud-repo-list" placeholder="e.g. acme-org/demo-app" autocomplete="off" /></label>
@@ -937,7 +944,7 @@
           <div class="cloud-card-head">
             <label><input type="checkbox" id="cloud-copilot-enabled" />GitHub Copilot Coding Agent</label>
           </div>
-          <p class="hint">Uses your local <code>gh</code> CLI login to watch open Copilot PRs and post follow-up comments.</p>
+          <p class="hint">Watches open Copilot pull requests and posts your messages as comments. Starting a task needs a browser sign-in to GitHub. To set it up, choose <b>Add agent → Cloud</b>.</p>
           <div class="cloud-fields">
             <label class="field"><span>Org / owner filter (optional)</span><input id="cloud-copilot-owner" class="input" placeholder="e.g. acme-org" autocomplete="off" /></label>
             <label class="field"><span>Repo filter (optional, overrides owner)</span><input id="cloud-copilot-repo" class="input" list="cloud-repo-list" placeholder="e.g. acme-org/demo-app" autocomplete="off" /></label>
@@ -945,9 +952,9 @@
         </div>
         <div class="cloud-card">
           <div class="cloud-card-head">
-            <label><input type="checkbox" id="cloud-cursor-enabled" />Cursor Cloud Agents</label>
+            <label><input type="checkbox" id="cloud-cursor-enabled" />Grok Build (formerly Cursor) cloud agents</label>
           </div>
-          <p class="hint">Uses Cursor's Cloud Agents API. Provide an API key below or set <code>CURSOR_API_KEY</code> in your environment.</p>
+          <p class="hint">Uses the Cursor Cloud Agents API. Paste a key from <a href="https://grok.com/dashboard/api-keys" target="_blank" rel="noopener noreferrer">your dashboard</a> below, or set <code>CURSOR_API_KEY</code>.</p>
           <div class="cloud-fields">
             <label class="field"><span id="cloud-cursor-key-label">Cursor Cloud API key</span><input id="cloud-cursor-key" class="input" type="password" placeholder="Leave blank to keep existing key or use CURSOR_API_KEY" autocomplete="off" /></label>
           </div>
@@ -1035,7 +1042,9 @@
         <dt><kbd>⌘</kbd> <kbd>V</kbd></dt><dd>Paste a screenshot</dd>
       </dl>
       <h3>Between agents</h3>
-      <p class="hint" style="margin-top:6px">Every agent can call <code>list_agents</code> and <code>message_agent</code>. Ask one to talk to another by name.</p>
+      <p class="hint" style="margin-top:6px">Every local agent can call <code>list_agents</code> and <code>message_agent</code>. Ask one to talk to another by name, including a cloud agent.</p>
+      <h3>Cloud agents</h3>
+      <p class="hint" style="margin-top:6px">Choose <b>Add agent → Cloud</b> for a setup checklist. Messages to GitHub agents are comments, public on a public repository, and each starts a new run. Studio pauses automatic messages after three until you write to the agent.</p>
     </div>
   </dialog>
 
@@ -1703,7 +1712,7 @@
         cwd.title = label;
         const url = typeof meta.url === "string" && /^https?:\/\//i.test(meta.url) ? meta.url : "";
         out.innerHTML = url
-          ? `<a class="cloud-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${meta.source === "copilot" || meta.source === "claude" ? "Open PR ↗" : `Open in ${escapeHtml(meta.sourceLabel || "Cloud")} ↗`}</a>`
+          ? `<a class="cloud-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${meta.linkLabel ? escapeHtml(meta.linkLabel) : meta.source === "copilot" || meta.source === "claude" ? "Open PR ↗" : `Open in ${escapeHtml(meta.sourceLabel || "Cloud")} ↗`}</a>`
           : escapeHtml(meta.stateLabel || "");
         out.title = url || "";
         return;
@@ -1756,7 +1765,7 @@
             ? (a.cloudSource === "copilot"
                 ? "Post a follow-up comment on this Copilot PR…"
                 : a.cloudSource === "claude"
-                  ? "Post an @claude follow-up comment on this PR…"
+                  ? `Post an @claude follow-up comment on this ${a.cloudMeta?.issueNumber ? "task" : "PR"}…`
                   : `Send a follow-up to ${a.cloudMeta?.sourceLabel || "this cloud agent"}…`)
             : "";
       if (document.activeElement !== $("sel-thinking")) $("sel-thinking").value = a.thinkingLevel || "medium";
@@ -2386,7 +2395,7 @@
             ? "Starts a Cursor Cloud Agent on a new branch from the base branch and adds it straight to the mat."
             : "Starts a Cursor Cloud Agent directly on the selected branch (avoid using main for new work).")
         : isClaude
-          ? "Creates a GitHub issue mentioning @claude using your local gh login. Once Claude Code opens a claude/ PR, it appears on the mat."
+          ? "Checks Claude is set up on the repository, then creates a GitHub issue mentioning @claude. The agent appears on the mat straight away."
           : "Starts a GitHub Copilot Coding Agent task via gh agent-task create (no issue created) and enables Copilot sync. Its draft PR will appear on the mat automatically.";
       if (addMode === "cloud") {
         setNewLook({
@@ -2411,11 +2420,48 @@
       if (isCloud) {
         syncCloudLaunchFields();
         loadCloudRepos();
+        checkCloudSetup();
       }
     }
     $("btn-mode-local").onclick = () => setAddMode("local");
     $("btn-mode-cloud").onclick = () => setAddMode("cloud");
-    $("new-cloud-source").onchange = syncCloudLaunchFields;
+    let setupRun = 0;
+    async function checkCloudSetup() {
+      const run = ++setupRun;
+      const summary = $("cloud-setup-summary");
+      const list = $("cloud-setup-steps");
+      summary.textContent = "Setup: checking…";
+      list.innerHTML = "";
+      try {
+        const query = new URLSearchParams({ source: $("new-cloud-source").value, repo: $("new-cloud-repo").value.trim() });
+        const { steps } = await api(`/api/cloud/setup?${query}`);
+        if (run !== setupRun) return;
+        const missing = steps.filter((s) => s.state === "todo").length;
+        summary.textContent = missing ? `Setup: ${missing} step${missing > 1 ? "s" : ""} to do` : "Setup: ready";
+        $("cloud-setup").open = missing > 0;
+        const mark = { done: "✓ Done", todo: "✗ To do", check: "? Please check" };
+        list.innerHTML = steps.map((s) => `<li class="${s.state}"><b>${mark[s.state]}: ${escapeHtml(s.title)}</b>${
+          s.detail ? `<div>${escapeHtml(s.detail)}</div>` : ""}${
+          s.command ? `<div><code>${escapeHtml(s.command)}</code></div>` : ""}${
+          s.link ? `<div><a href="${escapeHtml(s.link)}" target="_blank" rel="noopener noreferrer">Open the page ↗</a></div>` : ""}${
+          s.action === "settings" ? `<div><button type="button" class="btn sm" data-cloud-settings>Open Cloud settings</button></div>` : ""}</li>`).join("");
+      } catch (err) {
+        if (run === setupRun) summary.textContent = `Setup: couldn't check (${err.message})`;
+      }
+    }
+    $("btn-cloud-setup-check").onclick = checkCloudSetup;
+    $("cloud-setup-steps").onclick = (e) => {
+      if (!e.target.closest("[data-cloud-settings]")) return;
+      $("dlg-add").close();
+      $("btn-cloud").click();
+    };
+    $("new-cloud-repo").addEventListener("change", () => {
+      if ($("new-cloud-source").value === "claude") checkCloudSetup();
+    });
+    $("new-cloud-source").onchange = () => {
+      syncCloudLaunchFields();
+      checkCloudSetup();
+    };
     $("new-cloud-create-branch").onchange = syncCloudLaunchFields;
 
     function openAdd() {

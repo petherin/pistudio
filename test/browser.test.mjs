@@ -43,6 +43,9 @@ async function until(check, what) {
   throw new Error(`Timed out waiting for ${what}`);
 }
 
+// Chrome's helper processes can outlive it briefly and keep writing. A leftover temp folder is not a failure.
+const removeTmp = (dir) => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+
 async function openPage(chrome, url) {
   let log = "";
   chrome.stderr.on("data", (d) => (log += d));
@@ -178,6 +181,58 @@ test("model picker and text selection work in a real browser", { skip: CHROME ? 
     const gone = new Promise((r) => chrome.once("exit", r));
     chrome.kill("SIGTERM");
     await gone;
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await removeTmp(tmp);
+  }
+});
+
+test("the cloud setup checklist follows the chosen provider", { skip: CHROME ? false : "Chrome is not installed" }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-studio-setup-ui-"));
+  const mockPi = path.join(tmp, "mock-pi");
+  const mockGh = path.join(tmp, "mock-gh");
+  fs.writeFileSync(mockPi, MOCK_PI, { mode: 0o755 });
+  // Signed in with a token, with a repository that does not have Claude yet.
+  fs.writeFileSync(mockGh, `#!/bin/sh
+case "$*" in
+  "api user"*) echo me;;
+  "--version") echo "gh version 2.97.0";;
+  "auth token") echo github_pat_dummy;;
+  "api repos/acme-org/demo --jq"*) echo acme-org/demo;;
+  "api repos/acme-org/demo/contents/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  *) echo "[]";;
+esac
+`, { mode: 0o755 });
+  const port = await getFreePort(), url = `http://127.0.0.1:${port}`;
+  const env = { ...process.env };
+  delete env.CURSOR_API_KEY;
+  const server = spawn(process.execPath, [path.join(import.meta.dirname, "..", "server.mjs")], {
+    env: { ...env, PORT: String(port), PI_BIN: mockPi, PI_GH_BIN: mockGh, PI_ROSTER_FILE: path.join(tmp, "agents.json"), PI_SETTINGS_FILE: path.join(tmp, "settings.local.json"), PI_SESSIONS_ROOT: path.join(tmp, "sessions"), PI_CODING_AGENT_DIR: tmp, PI_AUTH_FILE: path.join(tmp, "auth.json"), PI_DEFAULT_CWD: tmp },
+    stdio: "ignore",
+  });
+  const chrome = spawn(CHROME || "", ["--headless=new", "--window-size=1280,900", "--remote-debugging-port=0", `--user-data-dir=${path.join(tmp, "chrome")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  let page;
+  try {
+    await until(async () => (await fetch(`${url}/api/agents`)).ok, "Studio");
+    page = await openPage(chrome, url);
+    const { run } = page;
+    await until(() => run("!!state.connected"), "the page");
+    const choose = (source) => run(`$("new-cloud-source").value = "${source}"; $("new-cloud-source").dispatchEvent(new Event("change"))`);
+    const shows = (title, text) => until(() => run(`$("cloud-setup-summary").textContent === ${JSON.stringify(title)} && $("cloud-setup-steps").textContent.includes(${JSON.stringify(text)})`), `${title}: ${text}`);
+
+    await run(`openAdd(); setAddMode("cloud"); $("new-cloud-repo").value = "acme-org/demo"`);
+    await choose("claude");
+    await shows("Setup: 1 step to do", "/install-github-app");
+    await choose("copilot");
+    await shows("Setup: 1 step to do", "gh auth login --web");
+    await choose("cursor");
+    await shows("Setup: 1 step to do", "Add your API key");
+    await run(`document.querySelector("[data-cloud-settings]").click()`);
+    assert.equal(await run(`$("dlg-cloud").open && !$("dlg-add").open`), true, "the button leads to where the key goes");
+  } finally {
+    page?.close();
+    server.kill("SIGTERM");
+    const gone = new Promise((r) => chrome.once("exit", r));
+    chrome.kill("SIGTERM");
+    await gone;
+    await removeTmp(tmp);
   }
 });

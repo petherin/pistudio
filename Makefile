@@ -29,3 +29,6 @@ run: ## Run on this machine (needs Node and Pi)
 test: ## Run the tests on this machine
 	npm install
 	npm test
+
+gh-login: ## Docker: sign in to GitHub for cloud agents
+	docker compose exec studio gh auth login --web

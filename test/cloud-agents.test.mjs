@@ -312,8 +312,8 @@ test("cloud relay parser extracts @ask and known @agent mentions without matchin
     map
   );
   assert.deepEqual(asks, [
-    { target: "pixel", message: "What is the local test command?" },
-    { target: "Pixel", message: "What folder are you in?" },
+    { target: "pixel", message: "What is the local test command?", expectsReply: true },
+    { target: "Pixel", message: "What folder are you in?", expectsReply: false },
   ]);
   assert.equal(resolveLocalAgent(map, "Pixel")?.id, "pixel");
   assert.match(formatCloudRelayPreamble(map.values()), /@<agent-id>/);
