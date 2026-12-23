@@ -161,6 +161,15 @@ Cursor agents use `pi-cursor-oauth`, a third-party extension by [kenryu42](https
   ```
   Then use **Restart Pi** on each Cursor agent. You stay signed in, and terminal sessions get the fixes too. Pi loads the copy from that folder, so terminal sessions lose Cursor while a branch without it is checked out. To go back, `pi remove` that path and run `pi install npm:pi-cursor-oauth`.
 
+## Contributing
+
+Contributions are welcome. Pi Studio is an independent open-source project, not an official Pi add-on.
+
+1. Fork the repo and create a branch for your change.
+2. Run `make test` (or `npm install && npm test`) and make sure it passes. No LLM calls are needed.
+3. Check [FUTURE_IMPROVEMENTS.md](FUTURE_IMPROVEMENTS.md) for planned UI work. Tick an item in the same commit that finishes it, and add new ideas there.
+4. Open a pull request describing what changed and why.
+
 ## Troubleshooting
 
 - **Cursor forgets earlier messages, denies using tools, fails after one reply with `Connect error failed_precondition`, or runs updates together (`...the code first.Now I'll...`)**
