@@ -614,7 +614,7 @@
     <nav id="roster" aria-label="Agents"></nav>
     <div class="toolbar">
       <input id="mat-filter" class="mat-filter" type="search" placeholder="Filter by name…" aria-label="Filter agents by person or name" autocomplete="off" />
-      <button id="btn-peers" class="btn quiet" title="Pair with teammates' Pi Studios"><svg class="i"><use href="#i-peers"/></svg><span class="lbl">Peers</span></button>
+      <button id="btn-peers" class="btn quiet" hidden title="Pair with teammates' Pi Studios"><svg class="i"><use href="#i-peers"/></svg><span class="lbl">Peers</span></button>
       <button id="btn-cloud" class="btn quiet" title="Connect cloud agents (Claude Code, GitHub Copilot, Grok Build)"><svg class="i"><use href="#i-cloud"/></svg><span class="lbl">Cloud</span></button>
       <button id="btn-work" class="btn quiet" title="View ongoing work tracker"><svg class="i"><use href="#i-work"/></svg><span class="lbl">Work</span></button>
       <button id="btn-auth" class="btn quiet" title="Sign in to model providers"><svg class="i"><use href="#i-key"/></svg><span class="lbl">Providers</span></button>
@@ -3214,6 +3214,7 @@
       state.connected = true;
       $("conn").hidden = true;
       state.defaultCwd = d.defaultCwd || "";
+      $("btn-peers").hidden = !d.peersEnabled;
       showCursorNotice(d.cursorNotice);
       state.agents = new Map(d.agents.map((a) => [a.id, a]));
       state.meshLog = d.meshLog || [];

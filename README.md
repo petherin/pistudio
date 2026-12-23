@@ -155,9 +155,15 @@ Local and cloud agents can all message each other.
 - Studio pauses automatic messages to a cloud agent after three, until you write to it yourself.
 - Messages from a paired teammate's agents are not forwarded automatically.
 
-## Peer pairing safety
+## Security
 
-Peer pairing exposes cloud sprites only. Use HTTPS for LAN/VPN peers (for example, a trusted TLS reverse proxy); plain HTTP is accepted only for loopback testing. Pairing URLs must be origins, not paths, and redirects are refused. Mutual pairing displays the reverse origin and requires the host to explicitly confirm it before any reverse connection is created. Confirm only an address you recognize and trust.
+**Keep Pi Studio on your own machine.** It has no login, and anyone who can reach it can run commands as you. Do not put it behind a reverse proxy or a tunnel such as ngrok: visitors then look like they are on your machine. Studio refuses requests that show signs of a proxy, but some proxies hide those signs, so don't rely on that.
+
+### Teammate pairing (experimental, off by default)
+
+Pairing shares your cloud agents, never your local ones, with a teammate's Studio. It is off because it needs Studio to be reachable from other machines, and it does not yet have its own port to make that safe. `PI_ENABLE_PEERS=1 npm start` turns it on for development. Try it between two Studios on one machine, not over a network.
+
+If you used an earlier version behind a proxy or tunnel for pairing, take that proxy down.
 
 Once a cloud conversation receives peer input, its automatic relays cannot reach local Pi agents. That restriction propagates to cloud conversations it relays into and persists across refreshes, restarts, and grant revocation in the private `settings.local.json.peer-relay.json` sidecar. Do not delete the sidecar while reusing those cloud conversations. Owner-only cloud conversations retain local relay support.
 

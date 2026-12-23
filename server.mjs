@@ -12,6 +12,7 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { isDirectLocalRequest } from "./lib/local-only.mjs";
 import { PeerRelayPolicy } from "./lib/peer-relay-policy.mjs";
 
 import { appendDelta, consumeJsonlChunk, finishToolCall, normalizeHistoryMessages, replyText, syncParts, takeQueued } from "./lib/rpc-parser.mjs";
@@ -90,6 +91,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.PI_HOST || "127.0.0.1";
+// Experimental, and off unless asked for: it needs Studio to be reachable from other machines.
+const PEERS_ENABLED = process.env.PI_ENABLE_PEERS === "1";
 const PI_BIN = process.env.PI_BIN || "pi";
 const PI_INSTALL_COMMAND = "curl -fsSL https://pi.dev/install.sh | sh";
 const GH_BIN = process.env.PI_GH_BIN || "gh";
@@ -275,7 +278,7 @@ class PiRpcAgent {
     const proc = spawn(PI_BIN, args, {
       cwd: this.cwd,
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, PATH: SPAWN_PATH, PI_MESH_URL: `http://${HOST}:${PORT}`, PI_AGENT_ID: this.id },
+      env: { ...process.env, PATH: SPAWN_PATH, PI_MESH_URL: `http://${["0.0.0.0", "::"].includes(HOST) ? "127.0.0.1" : HOST}:${PORT}`, PI_AGENT_ID: this.id },
     });
     this._proc = proc;
     this.running = true;
@@ -736,8 +739,10 @@ function findCustomConnector(settings, connectorId) {
   return (settings.customConnectors || []).find((c) => c.id === connectorId) || null;
 }
 
+const peerConnections = () => (PEERS_ENABLED ? loadPeerSettings(SETTINGS_FILE).connections : []);
+
 function findPeerConnection(peerId) {
-  return loadPeerSettings(SETTINGS_FILE).connections.find((c) => c.id === peerId) || null;
+  return peerConnections().find((c) => c.id === peerId) || null;
 }
 
 const CLAUDE_TASKS_FILE = `${SETTINGS_FILE}.claude-tasks.json`;
@@ -987,8 +992,8 @@ async function runCloudSync() {
       errors[conn.name] = err instanceof Error ? err.message : String(err);
     }
   }
-  const peerSettings = loadPeerSettings(SETTINGS_FILE);
-  for (const conn of peerSettings.connections) {
+  const connections = peerConnections();
+  for (const conn of connections) {
     if (!conn.enabled) continue;
     try {
       const list = await listPeerAgents(conn);
@@ -1029,7 +1034,7 @@ async function runCloudSync() {
   }
 
   const enabledCustomIds = new Set((settings.customConnectors || []).filter((c) => c.enabled).map((c) => c.id));
-  const enabledPeerIds = new Set(peerSettings.connections.filter((c) => c.enabled).map((c) => c.id));
+  const enabledPeerIds = new Set(connections.filter((c) => c.enabled).map((c) => c.id));
   for (const [id, prev] of [...cloudAgents.entries()]) {
     const sourceDisabled =
       (prev.cloudSource === "copilot" && !settings.copilotEnabled) ||
@@ -1086,15 +1091,19 @@ function spawnAgent(cfg, { persist = true } = {}) {
 
 const app = express();
 app.disable("x-powered-by");
-app.use(express.json({ limit: "10mb" }));
 const ALLOWED_ORIGINS = new Set([`http://${HOST}:${PORT}`, `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 const isLoopback = (addr) => addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
-  // When bound to a LAN/VPN interface (PI_HOST=0.0.0.0), only /api/peer/* is reachable from non-loopback clients.
-  if (!isLoopback(req.socket?.remoteAddress) && !req.path.startsWith("/api/peer/")) {
-    return res.status(403).json({ error: "Local Pi Studio routes are only accessible from localhost." });
+  if (PEERS_ENABLED && req.path.startsWith("/api/peer/")) return next();
+  // These routes have no password and can run commands, so they answer only to this machine. A proxy or tunnel here
+  // makes strangers look local, and a website can point its own name at 127.0.0.1; both usually show in the headers.
+  if (!isLoopback(req.socket?.remoteAddress) || !isDirectLocalRequest(req.headers)) {
+    return res.status(403).json({ error: "Pi Studio only answers requests made directly on this machine, at http://127.0.0.1 or http://localhost. It must not be put behind a proxy or tunnel." });
   }
+  next();
+});
+app.use((req, res, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
     const origin = req.headers.origin;
     const secFetchSite = req.headers["sec-fetch-site"];
@@ -1104,6 +1113,11 @@ app.use((req, res, next) => {
   }
   next();
 });
+app.use(["/api/peer", "/api/peers"], (_req, res, next) => {
+  if (!PEERS_ENABLED) return res.status(404).json({ error: "Teammate pairing is turned off." });
+  next();
+});
+app.use(express.json({ limit: "10mb" }));
 
 app.get("/favicon.svg", (_req, res) => {
   res.type("image/svg+xml").sendFile(PUBLIC_FAVICON);
@@ -1125,6 +1139,7 @@ app.get("/api/events", (req, res) => {
       defaultCwd: DEFAULT_CWD,
       cursorNotice: cursorNotice(),
       pendingDialogs: [...pendingUiRequests.values()].map(({ agentId, req }) => ({ agentId, agentName: agents.get(agentId)?.name || agentId, req })),
+      peersEnabled: PEERS_ENABLED,
       pendingPeerRequests: peerManager.listPending(),
     })
   );
@@ -2042,11 +2057,12 @@ const hasEnabledCloud = (cfg) =>
   cfg.claudeEnabled ||
   cfg.cursorEnabled ||
   (cfg.customConnectors || []).some((c) => c.enabled) ||
-  loadPeerSettings(SETTINGS_FILE).connections.some((c) => c.enabled);
+  peerConnections().some((c) => c.enabled);
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`Pi Studio running at http://${HOST}:${PORT}`);
   console.log(`Default agent cwd: ${DEFAULT_CWD}`);
+  if (PEERS_ENABLED) console.log("\nWarning: teammate pairing is on. It is experimental and not safe on an untrusted network. Never point a proxy or tunnel at all of Pi Studio; see \"Security\" in the README.");
   execFile(PI_BIN, ["--version"], { env: { ...process.env, PATH: SPAWN_PATH } }, (err) => {
     if (err?.code === "ENOENT") console.log(`\nPi is not installed or not on PATH, so agents can't start. Install it, then restart Pi Studio:\n  ${PI_INSTALL_COMMAND}`);
   });

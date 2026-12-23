@@ -48,6 +48,8 @@ Last sweep: 22 December 2026, from reading the UI code, the server, and Pi's RPC
 ## Cloud agents & multi-user collaboration
 
 - [x] **Harden peer collaboration review boundaries.** Require HTTPS off loopback, explicitly confirm reverse connection origins, preserve private settings permissions, persist and propagate peer-origin relay restrictions, and apply recency filtering to draft PRs.
+- [x] **Pairing off by default, and local-only checks.** `PI_ENABLE_PEERS=1` turns pairing on. Studio refuses requests that arrive through a proxy or under another host name.
+- [ ] **Make pairing safe to turn on.** Serve it from its own port with only the pairing routes, limit pairing requests, and default to view-only and one-way.
 - [ ] **Owner-approved relay reset.** Offer a fresh cloud conversation plus explicit owner approval to remove peer-origin relay restrictions safely; never clear them just because a grant is revoked.
 
 - [ ] **Phase 2 — Team-wide visibility.** Shared read-only "Team Mat" backed by GitHub PRs/issues and cloud agent APIs so colleagues can see active humans, cloud agents, and PRs on one canvas.

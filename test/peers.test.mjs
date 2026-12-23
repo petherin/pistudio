@@ -141,11 +141,11 @@ rl.on("line", (line) => {
   }));
 
   const procAlice = spawn(process.execPath, [SERVER_PATH], {
-    env: { ...process.env, PORT: String(portAlice), PI_BIN: mockPi, PI_ROSTER_FILE: rosterAlice, PI_SETTINGS_FILE: settingsAlice, PI_SESSIONS_ROOT: path.join(tmp, "s-alice") },
+    env: { ...process.env, PI_ENABLE_PEERS: "1", PORT: String(portAlice), PI_BIN: mockPi, PI_ROSTER_FILE: rosterAlice, PI_SETTINGS_FILE: settingsAlice, PI_SESSIONS_ROOT: path.join(tmp, "s-alice") },
     stdio: "ignore",
   });
   const procBob = spawn(process.execPath, [SERVER_PATH], {
-    env: { ...process.env, PORT: String(portBob), PI_BIN: mockPi, PI_ROSTER_FILE: rosterBob, PI_SETTINGS_FILE: settingsBob, PI_SESSIONS_ROOT: path.join(tmp, "s-bob") },
+    env: { ...process.env, PI_ENABLE_PEERS: "1", PORT: String(portBob), PI_BIN: mockPi, PI_ROSTER_FILE: rosterBob, PI_SETTINGS_FILE: settingsBob, PI_SESSIONS_ROOT: path.join(tmp, "s-bob") },
     stdio: "ignore",
   });
 
