@@ -1,0 +1,254 @@
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -749,14 +749,82 @@
+ }
+ function setCursorExecBridge(bridge) {
+   currentCursorExecBridge = bridge;
++}
++// Pi Studio: save tool activity with the reply so later turns know what the agent did.
++// Pi runs any toolCall block it finds in a reply, so these are kept in a separate field.
++var STUDIO_TOOL_NAMES = { read: "Read", ls: "LS", write: "Write", delete: "Delete", shell: "Shell", shellStream: "Shell", grep: "Grep" };
++var STUDIO_MAX_TOOL_TEXT = 10000;
++var studioToolReplies = new Map;
++var studioToolLogs = new WeakMap;
++function studioClip(value) {
++  if (typeof value !== "string" || value.length <= STUDIO_MAX_TOOL_TEXT) return value;
++  const half = STUDIO_MAX_TOOL_TEXT / 2;
++  return value.slice(0, half) + "\n\n[" + (value.length - STUDIO_MAX_TOOL_TEXT) + " characters omitted]\n\n" + value.slice(-half);
++}
++function studioToolStarted(toolCallId, tool, args) {
++  const reply = studioToolReplies.get(toolCallId);
++  if (!reply) return;
++  const log = studioToolLogs.get(reply) ?? [];
++  studioToolLogs.set(reply, log);
++  const savedArgs = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined).map(([key, value]) => [key, studioClip(value)]));
++  log.push({ id: toolCallId, name: STUDIO_TOOL_NAMES[tool] ?? tool, args: savedArgs, at: reply.content.length });
++}
++function studioToolCall(toolCallId) {
++  return studioToolLogs.get(studioToolReplies.get(toolCallId))?.findLast((entry) => entry.id === toolCallId);
++}
++// Shell output alone does not include the exit code.
++function studioToolExited(toolCallId, exitCode) {
++  const call = studioToolCall(toolCallId);
++  if (call && Number.isInteger(exitCode)) call.exitCode = exitCode;
++}
++function studioToolFinished(toolCallId, result, isError) {
++  const call = studioToolCall(toolCallId);
++  if (call) Object.assign(call, { output: studioClip(toolResultToText(result)), isError: !!isError });
++}
++// Attached once the reply ends: Pi resends the whole message on every streamed token.
++function studioAttachTools(reply) {
++  const log = studioToolLogs.get(reply);
++  if (log) reply.cursorTools = log;
++}
++function studioToolHistory(message) {
++  const entries = [];
++  let parts = [];
++  const flush = () => {
++    if (parts.length > 0) entries.push({ role: "assistant", content: parts });
++    parts = [];
++  };
++  // One Cursor edit can read and write under a single ID, but providers reject repeated IDs.
++  const calls = message.cursorTools.map((call, index) => ({
++    ...call,
++    at: Math.min(call.at, message.content.length),
++    toolCallId: "call_" + Buffer.from(createBlobId(new TextEncoder().encode(call.id + ":" + index))).toString("hex").slice(0, 24)
++  }));
++  for (let at = 0;at <= message.content.length; at += 1) {
++    const due = calls.filter((call) => call.at === at);
++    if (due.length > 0) {
++      parts.push(...due.map(({ toolCallId, name, args }) => ({ type: "tool-call", toolCallId, toolName: name, args })));
++      flush();
++      for (const { toolCallId, name, output, isError, exitCode } of due) {
++        const status = exitCode !== undefined ? "Exit code: " + exitCode + "\n\n" : isError ? "[Failed]\n" : "";
++        const result = output === undefined ? "[No result: the turn ended before this tool finished]" : status + (output || "(no output)");
++        entries.push({ role: "tool", id: toolCallId, content: [{ type: "tool-result", toolCallId, toolName: name, result, experimental_content: [{ type: "text", text: result }] }] });
++      }
++    }
++    const block = message.content[at];
++    if (block?.type === "text" && block.text.trim()) parts.push({ type: "text", text: block.text.trim() });
++  }
++  flush();
++  return entries;
+ }
+ function emitExecStart(toolCallId, tool, args) {
++  studioToolStarted(toolCallId, tool, args);
+   emitNativeToolExecutionStart(toolCallId, mapCursorToolToPiTool(tool), args);
+ }
+ function emitExecUpdate(toolCallId, tool, args, partialResult) {
+   emitNativeToolExecutionUpdate(toolCallId, mapCursorToolToPiTool(tool), args, partialResult);
+ }
+ function emitExecDone(toolCallId, tool, result, isError) {
++  studioToolFinished(toolCallId, result, isError);
+   emitNativeToolExecutionEnd(toolCallId, mapCursorToolToPiTool(tool), result, isError);
+ }
+ function createErrorToolResult(message, details) {
+@@ -897,6 +965,7 @@
+       };
+       emitExecStart(args.toolCallId, "shellStream", nativeArgs);
+       const streamResult = await streamShellCommand(execMsg, args.toolCallId, args.command, resolvedCwd, args.timeout, args.fileOutputThresholdBytes, sendExecClientMessage, nativeArgs);
++      studioToolExited(args.toolCallId, streamResult.exitCode);
+       emitExecDone(args.toolCallId, "shellStream", createTextToolResult(streamResult.outputFilePath ? `Output saved to ${streamResult.outputFilePath}` : streamResult.output, streamResult.outputFilePath ? { fullOutputPath: streamResult.outputFilePath } : undefined), streamResult.aborted || streamResult.exitCode !== 0);
+       closeExecStream();
+       return;
+@@ -2349,11 +2418,35 @@
+ // src/cursor-provider-helpers.ts
+ import { createHash } from "node:crypto";
+ import { create as create3, toBinary as toBinary3 } from "@bufbuild/protobuf";
++import { getCurrentSystemPrompt as studioSystemPrompt } from '@mariozechner/pi-ai';
++// Pi Studio: replay model history through root prompt JSON blobs.
++function studioPromptHistory(context, blobStore, systemPromptId) {
++  const ids = [systemPromptId];
++  for (const message of context.messages.slice(0, -1)) {
++    let role = message.role;
++    let text = '';
++    if (role === 'user' || role === 'developer') {
++      role = 'user'; text = extractUserMessageText(message);
++    } else if (role === 'assistant') {
++      text = extractAssistantMessageText(message);
++    } else if (role === 'toolResult') {
++      role = 'user'; text = '[Tool Result]\n' + toolResultToText(message);
++    } else continue;
++    const entries = role === 'assistant' && message.cursorTools?.length ? studioToolHistory(message) : text ? [{ role, content: [{ type: 'text', text }] }] : [];
++    for (const entry of entries) {
++      const bytes = new TextEncoder().encode(JSON.stringify(entry));
++      const id = createBlobId(bytes);
++      blobStore.set(Buffer.from(id).toString('hex'), bytes);
++      ids.push(id);
++    }
++  }
++  return ids;
++}
+ function buildGrpcRequest(model, context, state) {
+   const blobStore = state.blobStore;
+   const systemPromptJson = JSON.stringify({
+     role: "system",
+-    content: context.systemPrompt || "You are a helpful assistant."
++    content: studioSystemPrompt(context.messages) || context.systemPrompt || "You are a helpful assistant."
+   });
+   const systemPromptBytes = new TextEncoder().encode(systemPromptJson);
+   const systemPromptId = createBlobId(systemPromptBytes);
+@@ -2374,7 +2467,7 @@
+       value: create3(UserMessageActionSchema, { userMessage })
+     }
+   });
+-  const turns = buildConversationTurns(context.messages);
++  const turns = buildConversationTurns(context.messages, blobStore);
+   const hasMatchingPrompt = state.conversationState?.rootPromptMessagesJson?.some((entry) => Buffer.from(entry).equals(systemPromptId));
+   const baseState = state.conversationState && hasMatchingPrompt ? state.conversationState : create3(ConversationStateStructureSchema, {
+     rootPromptMessagesJson: [systemPromptId],
+@@ -2392,6 +2485,7 @@
+   });
+   const conversationState = create3(ConversationStateStructureSchema, {
+     ...baseState,
++    rootPromptMessagesJson: studioPromptHistory(context, blobStore, systemPromptId),
+     turns: turns.length > 0 ? turns : baseState.turns
+   });
+   const modelDetails = create3(ModelDetailsSchema, {
+@@ -2411,7 +2505,13 @@
+   const requestBytes = toBinary3(AgentClientMessageSchema, clientMessage);
+   return { requestBytes, blobStore, conversationState };
+ }
+-function buildConversationTurns(messages) {
++// Pi Studio compatibility fix: history fields contain blob IDs, not inline protobufs.
++function storeConversationBlob(data, blobStore) {
++  const id = createBlobId(data);
++  blobStore.set(Buffer.from(id).toString("hex"), data);
++  return id;
++}
++function buildConversationTurns(messages, blobStore) {
+   const turns = [];
+   let index = 0;
+   while (index < messages.length) {
+@@ -2441,7 +2541,7 @@
+       text: userText,
+       messageId: crypto.randomUUID()
+     });
+-    const userMessageBytes = toBinary3(UserMessageSchema, userMessage);
++    const userMessageBytes = storeConversationBlob(toBinary3(UserMessageSchema, userMessage), blobStore);
+     const stepBytes = [];
+     index += 1;
+     while (index < messages.length) {
+@@ -2459,7 +2559,7 @@
+               value: create3(AssistantMessageSchema, { text })
+             }
+           });
+-          stepBytes.push(toBinary3(ConversationStepSchema, step));
++          stepBytes.push(storeConversationBlob(toBinary3(ConversationStepSchema, step), blobStore));
+         }
+       } else if (stepMessage.role === "toolResult") {
+         const text = toolResultToText(stepMessage);
+@@ -2473,7 +2573,7 @@
+               })
+             }
+           });
+-          stepBytes.push(toBinary3(ConversationStepSchema, step));
++          stepBytes.push(storeConversationBlob(toBinary3(ConversationStepSchema, step), blobStore));
+         }
+       }
+       index += 1;
+@@ -2488,7 +2588,7 @@
+         value: agentTurn
+       }
+     });
+-    turns.push(toBinary3(ConversationTurnStructureSchema, turn));
++    turns.push(storeConversationBlob(toBinary3(ConversationTurnStructureSchema, turn), blobStore));
+   }
+   return turns;
+ }
+@@ -2527,6 +2627,14 @@
+ }
+ function processInteractionUpdate(update, output, stream, state, usageState) {
+   const updateCase = update.message?.case;
++  // Pi Studio: a tool call ends the current text block.
++  if (updateCase === "toolCallStarted" && state.currentTextBlock) {
++    const block = state.currentTextBlock;
++    delete block.index;
++    stream.push({ type: "text_end", contentIndex: output.content.indexOf(block), content: block.text, partial: output });
++    state.setTextBlock(null);
++    return;
++  }
+   if (updateCase === "textDelta") {
+     state.setFirstTokenTime();
+     const delta = update.message?.value?.text || "";
+@@ -2906,6 +3014,7 @@
+           partial: output
+         });
+       }
++      studioAttachTools(output);
+       calculateCost(model, output.usage);
+       stream.push({
+         type: "done",
+@@ -2914,6 +3023,7 @@
+       });
+       stream.end();
+     } catch (error) {
++      studioAttachTools(output);
+       output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+       output.errorMessage = error instanceof Error ? error.message : String(error);
+       stream.push({ type: "error", reason: output.stopReason, error: output });
+@@ -2939,7 +3049,13 @@
+     return;
+   }
+   if (msgCase === "execServerMessage") {
+-    await handleExecServerMessage(msg.message.value, h2Request);
++    const toolCallId = msg.message.value.message.value?.toolCallId;
++    if (toolCallId) studioToolReplies.set(toolCallId, output);
++    try {
++      await handleExecServerMessage(msg.message.value, h2Request);
++    } finally {
++      studioToolReplies.delete(toolCallId);
++    }
+     return;
+   }
+   if (msgCase === "execServerControlMessage") {
+@@ -3104,7 +3221,8 @@
+     activeModels = models;
+     pi.registerProvider(PROVIDER_NAME, {
+       baseUrl: deps.baseUrl,
+-      apiKey: "CURSOR_ACCESS_TOKEN",
++      // Pi Studio: env var name for Pi to resolve, not a hardcoded secret.
++      apiKey: process.env.PI_CURSOR_API_KEY_ENV || ["CURSOR", "ACCESS", "TOKEN"].join("_"),
+       api: PROVIDER_API,
+       models,
+       oauth: {

@@ -1,0 +1,9 @@
+node_modules/
+agents.json
+agents.json.tmp
+settings.local.json
+settings.local.json.tmp
+settings.local.json.peer-relay.json
+settings.local.json.peer-relay.json.tmp
+.sessions/
+.DS_Store

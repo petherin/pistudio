@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Pi Studio</title>
+  <rect width="64" height="64" rx="15" fill="#14433b"/>
+  <path d="M16 0V64M32 0V64M48 0V64M0 16H64M0 32H64M0 48H64" stroke="#cdf3e5" stroke-opacity=".13"/>
+  <g transform="translate(4.5 5) scale(.86)">
+    <g id="mark" transform="rotate(-5 32 32)">
+      <g transform="translate(0 3)" opacity=".45"><g fill="none" stroke="#03140f" stroke-linecap="round" stroke-linejoin="round"><path d="M14 20H50" stroke-width="24"/><path d="M23 25V48M41 25V42q0 6 6 6" stroke-width="18"/></g></g>
+      <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round"><path d="M14 20H50" stroke-width="24"/><path d="M23 25V48M41 25V42q0 6 6 6" stroke-width="18"/></g>
+      <g fill="none" stroke="#ffd447" stroke-linecap="round" stroke-linejoin="round"><path d="M14 20H50" stroke-width="17"/><path d="M23 25V48M41 25V42q0 6 6 6" stroke-width="11"/></g>
+      <circle cx="24.5" cy="19" r="3.1" fill="#1d1a05"/><circle cx="39.5" cy="19" r="3.1" fill="#1d1a05"/>
+      <circle cx="25.6" cy="17.9" r="1.1" fill="#fff"/><circle cx="40.6" cy="17.9" r="1.1" fill="#fff"/>
+      <path d="M28.800 23.200q3.200 2.800 6.400 0" fill="none" stroke="#1d1a05" stroke-width="1.9" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>
