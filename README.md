@@ -59,7 +59,14 @@ cd pistudio
 make run        # same as: npm install && npm start
 ```
 
-`npm install` fetches Studio's own dependencies (Express and Protobuf). Then open **http://127.0.0.1:4173**. Press `Ctrl+C` to stop, and run `make run` again to restart. `make` on its own lists the targets. Use `PORT=4174 npm start` for another port.
+`npm install` fetches Studio's own dependencies (Express and Protobuf). Then open **http://127.0.0.1:4173**. `make` on its own lists the targets. Use `PORT=4174 npm start` for another port.
+
+### Stop and restart
+
+- **Stop:** press `Ctrl+C` in the terminal running Studio. This also stops its agents.
+- **Restart:** in the Pi Studio folder, run `make run` (or `npm start`) again, then reload the page. Your agents and their chats come back.
+- **Restart after a change:** restart Studio after installing or updating Pi, Node or the GitHub CLI, changing `GH_TOKEN`, or pulling new code (`git pull`, then `make run`, which also runs `npm install`).
+- **Restart one agent:** use **Restart Pi** in that agent's chat `…` menu. Studio keeps running.
 
 If Pi isn't installed, Studio prints the install command in the terminal and on each agent.
 
@@ -224,4 +231,4 @@ Cursor agents use `pi-cursor-oauth`, a third-party extension by [kenryu42](https
 - **`Port 4173 is already in use`**
   - Start on another port: `PORT=4174 npm start`.
 - **Want to reset your sprites back to the 3 General Purpose defaults?**
-  - Delete `agents.json` and restart `npm start`.
+  - Stop Studio, delete `agents.json`, then start it again.
