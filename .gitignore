@@ -7,3 +7,6 @@ settings.local.json.peer-relay.json
 settings.local.json.peer-relay.json.tmp
 .sessions/
 .DS_Store
+.env
+workspace/*
+!workspace/.gitkeep

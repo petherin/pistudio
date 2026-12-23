@@ -6,7 +6,7 @@
   "description": "Pi Studio: visual multi-agent UI backed by pi --mode rpc",
   "repository": {
     "type": "git",
-    "url": "https://github.com/petherin/pi-studio.git"
+    "url": "https://github.com/petherin/pistudio.git"
   },
   "engines": {
     "node": ">=22.19.0"

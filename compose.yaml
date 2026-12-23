@@ -1,0 +1,21 @@
+services:
+  studio:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      # Keep the 127.0.0.1 prefix: without it, your whole network can run commands.
+      - "127.0.0.1:${STUDIO_PORT:-4173}:8080"
+    environment:
+      PORT: ${STUDIO_PORT:-4173}
+      # Passed through only if set in your shell or a .env file.
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      CURSOR_API_KEY:
+      GH_TOKEN:
+    volumes:
+      - studio-data:/data
+      - ${WORKSPACE:-./workspace}:/workspace
+
+volumes:
+  studio-data:

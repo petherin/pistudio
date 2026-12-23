@@ -1371,11 +1371,12 @@ app.post("/api/auth/login", async (req, res) => {
   if (!provider) return res.status(400).json({ error: "provider required" });
 
   if (body.apiKey) {
-    if (provider === "cursor") {
+    // Written directly: `pi auth login --api-key` refuses to run without a terminal.
+    if (["anthropic", "openai", "cursor"].includes(provider)) {
       const auth = readAuthFile(AUTH_FILE);
-      auth.cursor = { type: "api_key", key: body.apiKey };
+      auth[provider] = { type: "api_key", key: body.apiKey };
       writeAuthFile(AUTH_FILE, auth);
-      return res.json({ ok: true, message: "Saved API key for cursor" });
+      return res.json({ ok: true, message: `Saved API key for ${provider}` });
     }
     await new Promise((resolve, reject) => {
       const p = spawn(PI_BIN, ["auth", "login", provider, "--api-key"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, PATH: SPAWN_PATH } });

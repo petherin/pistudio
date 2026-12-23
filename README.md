@@ -11,7 +11,57 @@ Visual multi-agent UI backed by real `pi --mode rpc` subprocesses.
 
 *The app and the messages between agents are real. The agents' replies and the Work panel's tickets are made up for the recording. After changing the UI, re-record with `node scripts/record-demo.mjs` (needs Google Chrome and Docker).*
 
-## Prerequisites
+## Quick start
+
+Pi Studio runs **in Docker** or **directly on your machine**. Pick one:
+
+| | Docker | On your machine |
+|---|---|---|
+| You need | Docker with Compose | Node.js and the Pi CLI |
+| Install Pi yourself? | No, it is in the image | **Yes**, before starting Studio |
+| Start it | `make docker` | `make run` |
+| Agents work in | `./workspace`, or the folder you mount | any folder on your machine |
+
+Get the code first:
+
+```bash
+git clone https://github.com/petherin/pistudio.git
+cd pistudio
+```
+
+Either way, open **http://127.0.0.1:4173** once it is running. `make` on its own lists all the targets.
+
+## Option 1: Run in Docker
+
+Node and Pi are inside the image, so you do not need to install either.
+
+```bash
+make docker                          # build, start and print the address
+make login                           # sign in to GitHub Copilot
+make login-key PROVIDER=anthropic    # or save an API key
+make logs                            # follow the server's messages
+make stop                            # stop; saved data is kept
+```
+
+**Anthropic or OpenAI API key:** you can also paste it in Studio under **Providers → API key**, with no terminal needed.
+
+Use **Restart Pi** on any agent that was running before you signed in.
+
+Without `make`, use `docker compose up -d --build`, `docker compose logs -f studio`, `docker compose down`, and `docker compose exec studio pi auth login <provider> --no-browser` (or `--api-key`).
+
+- **Your code:** agents work in `/workspace`, which is `./workspace` on your machine. To use another folder: `make docker WORKSPACE=/path/to/project`.
+- **Other sign-ins:** for Cursor, use **Providers → cursor → Sign in** and follow the link in the log. You can also set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in a `.env` file.
+- **Cloud agents:** set `GH_TOKEN` for GitHub and `CURSOR_API_KEY` for Cursor.
+- **Saved data:** agents, chats and sign-ins are kept in the `studio-data` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
+- **Another port:** `make docker STUDIO_PORT=4174`.
+- **Linux:** the container runs as user ID 1000, which needs write access to your workspace folder.
+- **Safety:** keep the port bound to `127.0.0.1`. Anyone who can reach Studio can run commands in the container and the mounted folder.
+
+## Option 2: Run on your machine
+
+### Prerequisites
+
+**You must install Pi yourself.** Studio starts each agent with your `pi` command, and `npm install` does not include it.
 
 - **Node.js `>= 22.19`** (required by Pi 1.10+; `.nvmrc` is set to `24`)
   ```bash
@@ -23,19 +73,19 @@ Visual multi-agent UI backed by real `pi --mode rpc` subprocesses.
   # Or inside this folder:
   nvm use
   ```
-- **Pi CLI** installed and on `PATH` (`curl -fsSL https://pi.dev/install.sh | sh`)
-- At least one configured AI provider (e.g. `pi auth login github-copilot`, or **Providers** inside the UI).
+- **Pi CLI** installed and on `PATH`. To install it, then check it in a new terminal:
+  ```bash
+  curl -fsSL https://pi.dev/install.sh | sh
+  pi --version
+  ```
+- At least one configured AI provider (an Anthropic or OpenAI API key under **Providers** in the UI, or e.g. `pi auth login github-copilot` in a terminal).
   - *Optional — Cursor models:* use **Providers → cursor → Sign in** in Pi Studio. The Cursor extension is bundled; see [Cursor extension](#cursor-extension) if you already installed `pi-cursor-oauth` yourself.
 
-## Quick Start
+### Start it
 
 ```bash
-cd pi-studio
-npm install
-npm start
+make run    # or: npm install && npm start
 ```
-
-Then open **http://127.0.0.1:4173**.
 
 ## Features
 
@@ -70,7 +120,7 @@ If you work across multiple chats, repos, or tools (Pi, Cursor, Copilot CLI), yo
 **Opt-in setup (interactive — asks before writing anything):**
 
 ```bash
-cd pi-studio
+cd pistudio
 node scripts/setup-ticket-tracker.mjs
 ```
 
@@ -79,8 +129,7 @@ It asks where to place your local tracker (default `~/Documents/agent-shared/`),
 ## Running Tests
 
 ```bash
-cd pi-studio
-npm test
+make test    # or: npm install && npm test
 ```
 
 Runs unit tests (`test/pi-studio.test.mjs`), a full mock-Pi E2E test (`test/e2e.test.mjs`), and checks in headless Chrome (`test/browser.test.mjs`) with zero LLM calls. The Chrome checks are skipped if it is not installed; set `CHROME_BIN` if it is somewhere unusual.
