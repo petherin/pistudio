@@ -85,7 +85,7 @@ Agents run as you, so they can read, change and run things anywhere your user ac
   - Streaming Markdown replies with Copy buttons on code blocks & expandable tool-call chips
   - A live work log of the agent's thinking, progress updates, and tools, which folds away above the final reply when the turn ends
   - Model filter/switcher, thinking level, `/commands` & skills picker, direct `!ls` bash execution, image paste (`Cmd+V`), all in the composer
-  - While an agent is working, `Enter` steers it and `Option+Enter` queues a follow-up
+  - While an agent is working, `Enter` redirects it after its current step and `Option+Enter` queues a follow-up
   - Persistent roster (`agents.json`) and per-sprite sessions (`.sessions/<id>/`) with **New session**, **Sessions and forks**, **Compact context**, and **Restart Pi** in the chat's `…` menu. If Pi stops, the chat keeps its history and offers **Restart**
   - **Edit agent** (in the same menu) to customize name, role, character/image, color, `cwd`, `--tools`, and system prompt
 - **Agent-to-agent comms** — every sprite loads `extensions/agent-mesh.ts` (`list_agents` + `message_agent`). Click **Run demo** in the **Between agents** panel to watch two sprites talk to each other.

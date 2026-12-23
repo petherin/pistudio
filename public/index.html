@@ -330,6 +330,12 @@
     .tool-label { font-size: 12px; color: var(--muted); }
     .tool-detail pre { margin: 0; max-height: 320px; overflow-y: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
     .tool-detail pre + .tool-label { margin-top: 9px; }
+    .diff + .diff { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+    .diff span { display: block; min-height: 1.5em; }
+    .diff .same { color: var(--muted); }
+    .diff .add { color: var(--ok); }
+    .diff .del { color: var(--danger); }
+    .copy-reply { float: right; }
 
     .chat-empty { margin: auto; display: grid; justify-items: center; gap: 9px; text-align: center; color: var(--muted); max-width: 34ch; }
     .chat-empty .sticker { --cut: 2.6px; --lift: 4px; width: 104px; height: 104px; margin-bottom: 8px; }
@@ -381,11 +387,14 @@
     .pop hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
     .pop-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 4px 3px 9px; }
     .pop-row select { height: 30px; padding: 0 6px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--well); }
-    #pop-agent { width: 256px; }
+    #pop-agent { width: 290px; }
+    .pop-row small { display: block; font-size: 12.5px; color: var(--muted); }
 
     #toasts { position: fixed; inset: 66px auto auto 50%; transform: translateX(-50%); margin: 0; padding: 0; border: 0; background: none; overflow: visible; width: max-content; max-width: calc(100vw - 24px); }
     #toasts:popover-open { display: grid; gap: 6px; justify-items: center; }
     .toast { padding: 9px 15px; border-radius: 9px; background: var(--text); color: var(--panel); font-weight: 600; box-shadow: var(--pop-shadow); max-width: 460px; overflow-wrap: anywhere; }
+    .toast.error { display: flex; align-items: flex-start; gap: 10px; background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); white-space: pre-line; }
+    .toast.error .btn { flex: none; margin: -3px -8px -3px 0; color: inherit; }
 
     #cursor-notice { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 9px 16px; background: var(--raised); border-bottom: 1px solid var(--line); border-left: 4px solid var(--primary); }
     #cursor-notice p { margin: 0; flex: 1 1 320px; }
@@ -565,6 +574,9 @@
     }
     .cloud-setup ol { margin: 8px 0; padding-left: 18px; display: grid; gap: 8px; font-size: 13px; }
     .cloud-setup code { user-select: all; }
+    .cloud-setup { margin-bottom: 16px; }
+    #wrap-cloud-new-branch-toggle { margin-bottom: 14px; }
+    .setup-command { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
   </style>
 </head>
 <body>
@@ -691,7 +703,7 @@
           </select>
           <div class="send-group">
             <button id="btn-followup" class="btn sm" title="Send once the current work finishes (Option+Enter)" hidden>Queue</button>
-            <button id="btn-steer" class="btn sm primary" title="Redirect the agent after its current step (Enter)" hidden>Steer</button>
+            <button id="btn-steer" class="btn sm primary" title="Redirect the agent after its current step (Enter)" hidden>Redirect</button>
             <button id="btn-send" class="btn sm primary" title="Send (Enter)">Send</button>
           </div>
         </div>
@@ -712,12 +724,12 @@
   </div>
   <div id="pop-agent" class="pop" popover data-place="below">
     <button id="btn-edit-agent" class="pop-item"><svg class="i"><use href="#i-edit"/></svg>Edit agent</button>
-    <button id="btn-new-session" class="pop-item"><svg class="i"><use href="#i-plus"/></svg>New session</button>
-    <button id="btn-sessions" class="pop-item"><svg class="i"><use href="#i-history"/></svg>Sessions and forks</button>
-    <button id="btn-compact" class="pop-item"><svg class="i"><use href="#i-compact"/></svg>Compact context</button>
-    <button id="btn-restart-menu" class="pop-item"><svg class="i"><use href="#i-restart"/></svg>Restart Pi</button>
+    <button id="btn-new-session" class="pop-item"><svg class="i"><use href="#i-plus"/></svg><span>New session<small>Start an empty chat. This one is saved.</small></span></button>
+    <button id="btn-sessions" class="pop-item"><svg class="i"><use href="#i-history"/></svg><span>Sessions and forks<small>Reopen a saved chat, or branch from a message</small></span></button>
+    <button id="btn-compact" class="pop-item"><svg class="i"><use href="#i-compact"/></svg><span>Compact context<small>Summarise the chat to free up space</small></span></button>
+    <button id="btn-restart-menu" class="pop-item"><svg class="i"><use href="#i-restart"/></svg><span>Restart Pi<small>Reload this agent and keep its chat</small></span></button>
     <hr />
-    <label class="pop-row">Deliver steering
+    <label class="pop-row"><span>Redirects<small>If you send several while it works</small></span>
       <select id="sel-steer-mode"><option value="one-at-a-time">One at a time</option><option value="all">All at once</option></select>
     </label>
     <hr />
@@ -768,6 +780,9 @@
               <label class="field"><span>Name</span><input id="new-name" class="input" placeholder="Scout" required autocomplete="off" autofocus /></label>
               <label class="field"><span>Role</span><input id="new-role" class="input" placeholder="General Purpose" autocomplete="off" /></label>
             </div>
+            <label id="wrap-saved-chat" class="field" hidden><span>Saved chat <span id="saved-chat-hint" class="hint"></span></span>
+              <select id="new-saved-chat" class="input"><option value="fresh">Start a new chat</option><option value="continue">Continue the last one</option></select>
+            </label>
             <span class="legend">Character</span>
             <input type="hidden" id="new-avatar" /><input type="hidden" id="new-custom-avatar" />
             <div id="new-avatar-grid" class="avatar-grid" role="group" aria-label="Character"></div>
@@ -788,8 +803,8 @@
             <label class="field"><span>Cloud provider</span>
               <select id="new-cloud-source" class="input">
                 <option value="cursor">Grok Build (formerly Cursor)</option>
-                <option value="claude">Claude Code (on GitHub)</option>
-                <option value="copilot">GitHub Copilot Coding Agent</option>
+                <option value="claude">Claude Code</option>
+                <option value="copilot">GitHub Copilot</option>
               </select>
             </label>
             <details id="cloud-setup" class="more cloud-setup">
@@ -817,7 +832,7 @@
             <label class="field" id="wrap-cloud-new-branch"><span>New branch name <span class="hint">optional — leave blank to auto-name</span></span><input id="new-cloud-branch-name" class="input" placeholder="e.g. feat/my-change" autocomplete="off" /></label>
             <label class="field" id="wrap-cloud-title" hidden><span>Issue title <span class="hint">optional</span></span><input id="new-cloud-title" class="input" placeholder="Defaults to first line of task" autocomplete="off" /></label>
             <label class="field"><span>Task prompt</span><textarea id="new-cloud-prompt" class="input" rows="4" placeholder="Describe the task for the cloud agent…"></textarea></label>
-            <p id="new-cloud-hint" class="hint" style="margin-top:10px">Starts a Cursor Cloud Agent on a new branch from the base branch and adds it straight to the mat.</p>
+            <p id="new-cloud-hint" class="hint" style="margin-top:10px">Starts Grok Build on a new branch from the base branch. The agent appears on the mat straight away.</p>
           </div>
         </div>
         <div class="dlg-foot"><span id="new-error" class="err" role="alert"></span><button type="button" class="btn quiet" data-close>Cancel</button><button id="btn-create-agent" class="btn primary">Add agent</button></div>
@@ -921,7 +936,7 @@
         <button type="button" class="btn quiet icon" data-close aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button>
       </div>
       <div class="dlg-body">
-        <p class="hint" style="margin-bottom:12px">Connect remote cloud agents from any supported platform. Settings and keys stay in gitignored <code>settings.local.json</code>.</p>
+        <p class="hint" style="margin-bottom:12px">Choose which cloud agents appear on the mat. Settings and keys stay in gitignored <code>settings.local.json</code>.</p>
         <div id="cloud-status" class="cloud-status"></div>
         <div class="cloud-card">
           <div class="cloud-card-head"><strong>Filters (applies to all platforms)</strong></div>
@@ -932,7 +947,7 @@
         </div>
         <div class="cloud-card">
           <div class="cloud-card-head">
-            <label><input type="checkbox" id="cloud-claude-enabled" />Claude Code (on GitHub)</label>
+            <label><input type="checkbox" id="cloud-claude-enabled" />Claude Code</label>
           </div>
           <p class="hint">Follows tasks you launch here and open <code>claude/</code> pull requests. Your messages are posted as <code>@claude</code> comments. To set it up, choose <b>Add agent → Cloud</b>.</p>
           <div class="cloud-fields">
@@ -942,7 +957,7 @@
         </div>
         <div class="cloud-card">
           <div class="cloud-card-head">
-            <label><input type="checkbox" id="cloud-copilot-enabled" />GitHub Copilot Coding Agent</label>
+            <label><input type="checkbox" id="cloud-copilot-enabled" />GitHub Copilot</label>
           </div>
           <p class="hint">Watches open Copilot pull requests and posts your messages as comments. Starting a task needs a browser sign-in to GitHub. To set it up, choose <b>Add agent → Cloud</b>.</p>
           <div class="cloud-fields">
@@ -952,24 +967,24 @@
         </div>
         <div class="cloud-card">
           <div class="cloud-card-head">
-            <label><input type="checkbox" id="cloud-cursor-enabled" />Grok Build (formerly Cursor) cloud agents</label>
+            <label><input type="checkbox" id="cloud-cursor-enabled" />Grok Build (formerly Cursor)</label>
           </div>
-          <p class="hint">Uses the Cursor Cloud Agents API. Paste a key from <a href="https://grok.com/dashboard/api-keys" target="_blank" rel="noopener noreferrer">your dashboard</a> below, or set <code>CURSOR_API_KEY</code>.</p>
+          <p class="hint"><a href="https://grok.com/dashboard/api-keys" target="_blank" rel="noopener noreferrer">Create an API key</a> and paste it below, or set <code>CURSOR_API_KEY</code>.</p>
           <div class="cloud-fields">
-            <label class="field"><span id="cloud-cursor-key-label">Cursor Cloud API key</span><input id="cloud-cursor-key" class="input" type="password" placeholder="Leave blank to keep existing key or use CURSOR_API_KEY" autocomplete="off" /></label>
+            <label class="field"><span id="cloud-cursor-key-label">Grok Build API key</span><input id="cloud-cursor-key" class="input" type="password" placeholder="Leave blank to keep existing key or use CURSOR_API_KEY" autocomplete="off" /></label>
           </div>
         </div>
-        <div class="cloud-card">
-          <div class="cloud-card-head"><strong>Custom platforms (any HTTP agent API)</strong></div>
-          <p class="hint">Connect Claude Code remote runners, Devin, Codex, or any internal service exposing <code>GET /agents</code>, <code>GET /agents/:id/messages</code>, and <code>POST /agents/:id/messages</code>.</p>
+        <details id="cloud-custom" class="cloud-card">
+          <summary>Advanced: connect another platform</summary>
+          <p class="hint">Works with any service that offers <code>GET /agents</code>, <code>GET /agents/:id/messages</code>, and <code>POST /agents/:id/messages</code>.</p>
           <div id="cloud-custom-list" class="cloud-fields"></div>
           <div class="cloud-fields" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
-            <label class="field"><span>Platform name</span><input id="cloud-custom-name" class="input" placeholder="e.g. Claude Remote, Devin, Internal Bot" autocomplete="off" /></label>
+            <label class="field"><span>Platform name</span><input id="cloud-custom-name" class="input" placeholder="e.g. Internal bot" autocomplete="off" /></label>
             <label class="field"><span>Base URL</span><input id="cloud-custom-url" class="input" placeholder="https://... or http://127.0.0.1:..." autocomplete="off" /></label>
             <label class="field"><span>Bearer token (optional)</span><input id="cloud-custom-token" class="input" type="password" placeholder="Stored locally in settings.local.json" autocomplete="off" /></label>
             <div><button type="button" id="btn-cloud-add-custom" class="btn sm">Add platform</button></div>
           </div>
-        </div>
+        </details>
         <div id="cloud-error" class="err" role="alert"></div>
       </div>
       <div class="dlg-foot">
@@ -1028,6 +1043,7 @@
       <dl class="keys">
         <dt>Click an agent</dt><dd>Open its chat</dd>
         <dt>Drag an agent</dt><dd>Move it. Arrow keys work when it has focus.</dd>
+        <dt><kbd class="agent-key"></kbd> <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Open an agent's chat, in the order along the top</dd>
         <dt>Drag or scroll</dt><dd>Pan the mat</dd>
         <dt><kbd>⌘</kbd> scroll</dt><dd>Zoom, or pinch on a trackpad</dd>
       </dl>
@@ -1036,6 +1052,7 @@
         <dt><kbd>Enter</kbd></dt><dd>Send. While the agent is working, redirect it after its current step.</dd>
         <dt><kbd>⌥</kbd> <kbd>Enter</kbd></dt><dd>While the agent is working, queue for when it finishes</dd>
         <dt><kbd>⇧</kbd> <kbd>Enter</kbd></dt><dd>New line</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close the chat</dd>
         <dt><kbd>/</kbd></dt><dd>Find a command or skill as you type</dd>
         <dt><kbd>↑</kbd></dt><dd>Bring back an earlier message</dd>
         <dt><kbd>!</kbd><code>git status</code></dt><dd>Run a shell command directly</dd>
@@ -1129,15 +1146,26 @@
     }
 
     const toastsEl = $("toasts");
-    function toast(text) {
+    function toast(text, { error = false } = {}) {
       const el = document.createElement("div");
-      el.className = "toast";
+      el.className = `toast${error ? " error" : ""}`;
       el.textContent = text;
+      const close = () => { el.remove(); if (!toastsEl.children.length && toastsEl.matches(":popover-open")) toastsEl.hidePopover(); };
+      if (error) {
+        el.setAttribute("role", "alert");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn quiet sm icon";
+        btn.setAttribute("aria-label", "Dismiss");
+        btn.innerHTML = icon("close");
+        btn.onclick = close;
+        el.appendChild(btn);
+      }
       toastsEl.appendChild(el);
       // Re-showing moves the stack above any dialog that opened since.
       if (toastsEl.matches(":popover-open")) toastsEl.hidePopover();
       toastsEl.showPopover();
-      setTimeout(() => { el.remove(); if (!toastsEl.children.length && toastsEl.matches(":popover-open")) toastsEl.hidePopover(); }, 4500);
+      setTimeout(close, error ? 15000 : 4500);
     }
     async function api(path, { method = "GET", body } = {}) {
       const res = await fetch(path, {
@@ -1150,7 +1178,12 @@
     }
     const post = (path, body = {}) => api(path, { method: "POST", body });
     const agentPath = (id, rest = "") => `/api/agents/${encodeURIComponent(id)}${rest}`;
-    const report = (err) => toast(err.message);
+    const report = (err) => toast(err.message, { error: true });
+    function copyText(btn, text) {
+      return Promise.resolve(navigator.clipboard?.writeText(text) ?? Promise.reject())
+        .then(() => { btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy"), 1500); })
+        .catch(() => toast("Could not copy to the clipboard", { error: true }));
+    }
 
     const state = {
       agents: new Map(), selectedId: null, messagesByAgent: new Map(), loaded: new Set(),
@@ -1531,6 +1564,40 @@
       const v = args?.path ?? args?.file_path ?? args?.command ?? args?.pattern ?? args?.message ?? Object.values(args || {}).find((x) => typeof x === "string");
       return typeof v === "string" ? v.replace(/\s+/g, " ").slice(0, 160) : "";
     }
+    // Lines both sides share are kept once. Very large edits skip the matching and show old, then new.
+    function diffLines(before, after) {
+      const a = before === "" ? [] : before.split("\n"), b = after === "" ? [] : after.split("\n"), out = [];
+      if (a.length * b.length > 250000) return [...a.map((t) => ["-", t]), ...b.map((t) => ["+", t])];
+      const best = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+      for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) best[i][j] = a[i] === b[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+      let i = 0, j = 0;
+      while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) { out.push([" ", a[i]]); i++; j++; }
+        else if (i < a.length && (j >= b.length || best[i + 1][j] >= best[i][j + 1])) out.push(["-", a[i++]]);
+        else out.push(["+", b[j++]]);
+      }
+      return out;
+    }
+    const diffHtml = (before, after) => `<pre class="diff">${diffLines(before, after).map(([sign, text]) =>
+      `<span class="${sign === "+" ? "add" : sign === "-" ? "del" : "same"}">${escapeHtml(`${sign} ${text}`)}</span>`).join("")}</pre>`;
+    // Edits as a diff, and commands and file contents as they are. Anything left over is shown as JSON.
+    function toolInput(args) {
+      const { path, file_path, command, content, edits, oldText, newText, old_string, new_string, ...rest } = args;
+      const list = Array.isArray(edits) ? edits.map((e) => [e?.oldText ?? e?.old_string, e?.newText ?? e?.new_string]) : [[oldText ?? old_string, newText ?? new_string]];
+      const isEdit = list.length > 0 && list.every((pair) => pair.every((t) => typeof t === "string"));
+      const file = path ?? file_path;
+      const section = (label, html) => `<div class="tool-label">${label}</div>${html}`;
+      const plain = (t) => `<pre>${escapeHtml(t)}</pre>`;
+      if (!isEdit && typeof command !== "string" && typeof content !== "string") return section("Input", plain(JSON.stringify(args, null, 2)));
+      const extra = Object.entries({ ...rest, ...(typeof command === "string" && content !== undefined ? { content } : {}) }).filter(([, v]) => v != null);
+      return [
+        file ? section("File", plain(String(file))) : "",
+        typeof command === "string" ? section("Command", plain(command)) : "",
+        isEdit ? section(list.length > 1 ? `${list.length} changes` : "Change", list.map((pair) => diffHtml(...pair)).join("")) : "",
+        !isEdit && typeof command !== "string" ? section("Content", plain(content)) : "",
+        extra.length ? section("Options", plain(JSON.stringify(Object.fromEntries(extra), null, 2))) : "",
+      ].join("");
+    }
     function messageTimestamp(ts) {
       if (ts == null || ts === "") return "";
       const date = new Date(ts);
@@ -1567,7 +1634,7 @@
       const status = p.isError ? "failed" : p.done ? "done" : live ? "busy" : "";
       const output = p.done ? p.output || "No output" : live ? "Still running" : "Stopped before finishing";
       return `<button class="call ${status}" ${attrs}>${icon(p.isError ? "close" : p.done ? "check" : "tool")}<b>${escapeHtml(p.name)}</b>${p.isError ? `<span class="fail">Failed</span>` : ""}<span class="arg">${escapeHtml(toolArg(p.args))}</span></button>
-        ${open ? `<div class="tool-detail ${status}" data-part="${escapeHtml(p.key)}"><div class="tool-label">Input</div><pre>${escapeHtml(JSON.stringify(p.args || {}, null, 2))}</pre><div class="tool-label">${p.isError ? "Error" : "Output"}</div><pre>${escapeHtml(output)}</pre></div>` : ""}`;
+        ${open ? `<div class="tool-detail ${status}" data-part="${escapeHtml(p.key)}">${toolInput(p.args || {})}<div class="tool-label">${p.isError ? "Error" : "Output"}</div><pre>${escapeHtml(output)}</pre></div>` : ""}`;
     }
     function messageNode(turn) {
       const m = turn[0], el = document.createElement("div");
@@ -1580,7 +1647,7 @@
         const mode = from.match(/^You \((.+)\)$/)?.[1];
         el.className = `msg user${sent ? " peer" : ""}`;
         const label = sent ? `${peer ? `<span class="sticker xs">${stickerArt(peer)}</span>` : ""}${escapeHtml(from)}`
-          : mode === "steer" ? "Steered" : mode === "follow_up" ? "Queued" : mode === "!bash" || from === "You" ? "" : escapeHtml(from);
+          : mode === "steer" ? "Redirected" : mode === "follow_up" ? "Queued" : mode === "!bash" || from === "You" ? "" : escapeHtml(from);
         const text = (sent ? m.text.slice(sent[0].length) : m.text).replace(/\n\n\[Pi Studio Bridge\][\s\S]*$/, "");
         el.innerHTML = `${label ? `<div class="msg-from">${label}</div>` : `<span class="sr">You: </span>`}${escapeHtml(text)}${messageTimestamp(m.ts)}`;
         return el;
@@ -1602,7 +1669,7 @@
       const body = reply || (live && !work) ? `<div class="msg-text md"${reply ? ` data-part="${escapeHtml(reply.key)}"` : ""}>${renderMarkdown(reply?.text || "")}</div>`
         : live ? "" : `<div class="hint">Stopped before replying</div>`;
       el.className = `msg assistant${live ? " live" : ""}${live && turn.at(-1).streaming ? " streaming" : ""}`;
-      el.innerHTML = `${work}${body}${messageTimestamp(turn.at(-1).ts)}`;
+      el.innerHTML = `${work}${body}${reply && !live ? `<button class="copy-reply btn quiet sm" title="Copy this reply" aria-label="Copy this reply">Copy</button>` : ""}${messageTimestamp(turn.at(-1).ts)}`;
       return el;
     }
     const nearBottom = () => messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 90;
@@ -1689,10 +1756,12 @@
     }
     messagesEl.addEventListener("click", (e) => {
       const copy = e.target.closest(".copy-btn");
-      if (copy) {
-        navigator.clipboard?.writeText(copy.closest(".code-wrap").querySelector("pre").textContent)
-          .then(() => { copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500); })
-          .catch(() => toast("Could not copy to the clipboard"));
+      if (copy) return copyText(copy, copy.closest(".code-wrap").querySelector("pre").textContent);
+      const copyReply = e.target.closest(".copy-reply");
+      if (copyReply) {
+        const msgs = state.messagesByAgent.get(state.selectedId) || [];
+        const at = msgs.findIndex((x) => x.id === copyReply.closest(".msg").dataset.mid);
+        if (at >= 0) copyText(copyReply, turnAt(msgs, at).flatMap((x) => x.parts || []).findLast((p) => p.type === "text" && p.text.trim())?.text || "");
         return;
       }
       const toggle = e.target.closest("[data-key]");
@@ -1784,8 +1853,34 @@
       renderQuestion();
     }
 
+    // Unsent text survives a refresh. Images are too big to store, so they last only until then.
+    const DRAFTS_KEY = "pi-studio-drafts";
+    function savedDrafts() {
+      try { return JSON.parse(localStorage.getItem(DRAFTS_KEY)) || {}; } catch { return {}; }
+    }
+    function storeDraft(id, text) {
+      const all = savedDrafts();
+      if ((all[id] || "") === text) return;
+      if (text) all[id] = text; else delete all[id];
+      try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(all)); } catch {}
+    }
+    for (const [id, text] of Object.entries(savedDrafts())) state.drafts.set(id, { text, images: [] });
+    function keepDraft() {
+      if (!state.selectedId) return;
+      state.drafts.set(state.selectedId, { text: promptEl.value, images: state.pendingImages });
+      storeDraft(state.selectedId, promptEl.value);
+    }
+    window.addEventListener("pagehide", keepDraft);
+    // Puts text back to edit, ahead of anything typed since.
+    function returnToDraft(id, text) {
+      if (!text) return;
+      const current = state.selectedId === id ? promptEl.value : state.drafts.get(id)?.text || "";
+      const joined = current.trim() ? `${text}\n\n${current}` : text;
+      if (state.selectedId === id) { promptEl.value = joined; keepDraft(); updateSend(); promptEl.focus(); }
+      else { state.drafts.set(id, { images: [], ...state.drafts.get(id), text: joined }); storeDraft(id, joined); }
+    }
     function swapDraft(nextId) {
-      if (state.selectedId) state.drafts.set(state.selectedId, { text: promptEl.value, images: state.pendingImages });
+      keepDraft();
       const d = state.drafts.get(nextId);
       promptEl.value = d?.text || "";
       recall = null;
@@ -1832,17 +1927,35 @@
       spritesEl.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     };
 
+    // ⌘ and a number switches browser tabs, and ⌥ and a number types symbols such as #, so Macs use Control.
+    const isMac = /Mac/.test(navigator.platform);
+    for (const el of document.querySelectorAll(".agent-key")) el.textContent = isMac ? "⌃" : "Alt";
+    document.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .pop:popover-open")) return;
+      const mods = [e.ctrlKey, e.altKey, e.metaKey, e.shiftKey].join();
+      const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
+      if (digit && mods === [isMac, !isMac, false, false].join()) {
+        const id = $("roster").children[digit - 1]?.dataset.id;
+        if (id) { e.preventDefault(); selectAgent(id); }
+      } else if (e.key === "Escape" && state.selectedId && (e.target === promptEl || !e.target.matches("input, textarea, select"))) {
+        e.preventDefault();
+        $("btn-close").click();
+      }
+    });
+
     /* Composer */
     // Pi needs words with every message, so say so instead of ignoring the button.
     function updateSend() {
       const a = selected();
       if (!a) return;
-      const off = isDown(a) || !promptEl.value.trim();
+      const off = isDown(a) || a.compacting || !promptEl.value.trim();
       for (const id of ["btn-send", "btn-steer", "btn-followup"]) $(id).disabled = off;
+      if (a.kind === "cloud") return;
       promptEl.placeholder = isDown(a) ? `Restart ${a.name} to keep chatting`
+        : a.compacting ? "Compacting. You can send when it finishes"
         : state.pendingImages.length ? "Say what to do with the image" : `Message ${a.name}`;
     }
-    promptEl.addEventListener("input", updateSend);
+    promptEl.addEventListener("input", () => { updateSend(); keepDraft(); });
     function renderAttachments() {
       $("attach-bar").innerHTML = state.pendingImages.map((img, i) => `
         <span class="attach"><img src="data:${escapeHtml(img.mimeType)};base64,${escapeHtml(img.data)}" alt="${escapeHtml(img.name)}" /><button data-rm="${i}" aria-label="Remove ${escapeHtml(img.name)}">${icon("close")}</button></span>`).join("");
@@ -1862,11 +1975,12 @@
     }
     async function sendPrompt(mode = "prompt") {
       const id = state.selectedId, text = promptEl.value.trim();
-      if (!text || !id || isDown(selected())) return;
+      if (!text || !id || isDown(selected()) || selected()?.compacting) return;
       const pending = state.pendingImages;
       promptEl.value = "";
       state.pendingImages = [];
       renderAttachments();
+      keepDraft();
       try {
         const res = await post(agentPath(id, "/prompt"), { message: text, mode, images: pending.map(({ type, data, mimeType }) => ({ type, data, mimeType })) });
         if (Array.isArray(res?.messages)) {
@@ -1875,7 +1989,7 @@
         }
       } catch (err) {
         report(err);
-        if (state.selectedId === id && !promptEl.value) { promptEl.value = text; state.pendingImages = pending; renderAttachments(); }
+        if (state.selectedId === id && !promptEl.value) { promptEl.value = text; state.pendingImages = pending; renderAttachments(); keepDraft(); }
       }
     }
     // Matches Pi's own terminal: Enter steers a working agent, Option+Enter queues.
@@ -1924,7 +2038,16 @@
       if (state.selectedId) post(agentPath(state.selectedId, "/restart")).catch(report);
       promptEl.focus();
     };
-    $("btn-abort").onclick = () => { if (state.selectedId) post(agentPath(state.selectedId, "/abort")).catch(report); };
+    $("btn-abort").onclick = async () => {
+      const id = state.selectedId;
+      if (!id) return;
+      try {
+        const { restored } = await post(agentPath(id, "/abort"));
+        if (!restored?.text) return;
+        returnToDraft(id, restored.text);
+        toast(`Stopped. Your queued messages are back in the message box${restored.images ? ". Attach their images again" : ""}`);
+      } catch (err) { report(err); }
+    };
 
     /* Menus */
     for (const pop of document.querySelectorAll(".pop")) {
@@ -2143,7 +2266,6 @@
       if (state.selectedId) post(agentPath(state.selectedId, "/queue-modes"), { steeringMode: e.target.value }).catch(report);
     };
     $("btn-compact").onclick = () => {
-      toast("Compacting context");
       post(agentPath(state.selectedId, "/compact")).then(() => toast("Context compacted")).catch(report);
     };
     $("btn-new-session").onclick = async () => {
@@ -2180,11 +2302,12 @@
       if (!btn || !id) return;
       const { sessionPath, forkEntry } = btn.dataset;
       try {
-        if (sessionPath) await post(agentPath(id, "/switch-session"), { sessionPath });
-        else await post(agentPath(id, "/fork"), { entryId: forkEntry });
+        const { data } = await post(agentPath(id, sessionPath ? "/switch-session" : "/fork"), sessionPath ? { sessionPath } : { entryId: forkEntry });
         $("dlg-sessions").close();
+        if (data?.cancelled) return toast("An extension cancelled that");
         await loadAgent(id);
-        toast(sessionPath ? "Session opened" : "Forked into a new session");
+        if (forkEntry) returnToDraft(id, data?.text);
+        toast(sessionPath ? "Session opened" : "Forked. Edit your message, then send it");
       } catch (err) { report(err); }
     });
 
@@ -2392,11 +2515,11 @@
       $("wrap-cloud-title").hidden = !isClaude;
       $("new-cloud-hint").textContent = isCursor
         ? (createBranch
-            ? "Starts a Cursor Cloud Agent on a new branch from the base branch and adds it straight to the mat."
-            : "Starts a Cursor Cloud Agent directly on the selected branch (avoid using main for new work).")
+            ? "Starts Grok Build on a new branch from the base branch. The agent appears on the mat straight away."
+            : "Starts Grok Build directly on the selected branch. Avoid main for new work.")
         : isClaude
           ? "Checks Claude is set up on the repository, then creates a GitHub issue mentioning @claude. The agent appears on the mat straight away."
-          : "Starts a GitHub Copilot Coding Agent task via gh agent-task create (no issue created) and enables Copilot sync. Its draft PR will appear on the mat automatically.";
+          : "Starts a GitHub Copilot task. The agent appears on the mat when its draft pull request does.";
       if (addMode === "cloud") {
         setNewLook({
           avatar: isCursor ? "alien" : isClaude ? "owl" : "astronaut",
@@ -2437,13 +2560,15 @@
         const { steps } = await api(`/api/cloud/setup?${query}`);
         if (run !== setupRun) return;
         const missing = steps.filter((s) => s.state === "todo").length;
-        summary.textContent = missing ? `Setup: ${missing} step${missing > 1 ? "s" : ""} to do` : "Setup: ready";
+        const unsure = steps.filter((s) => s.state === "check").length;
+        const count = (n) => `${n} step${n > 1 ? "s" : ""}`;
+        summary.textContent = missing ? `Setup: ${count(missing)} to do` : unsure ? `Setup: ${count(unsure)} to check yourself` : "Setup: ready";
         $("cloud-setup").open = missing > 0;
         const mark = { done: "✓ Done", todo: "✗ To do", check: "? Please check" };
         list.innerHTML = steps.map((s) => `<li class="${s.state}"><b>${mark[s.state]}: ${escapeHtml(s.title)}</b>${
           s.detail ? `<div>${escapeHtml(s.detail)}</div>` : ""}${
-          s.command ? `<div><code>${escapeHtml(s.command)}</code></div>` : ""}${
-          s.link ? `<div><a href="${escapeHtml(s.link)}" target="_blank" rel="noopener noreferrer">Open the page ↗</a></div>` : ""}${
+          s.command ? `<div class="setup-command"><code>${escapeHtml(s.command)}</code><button type="button" class="btn sm" data-copy="${escapeHtml(s.command)}" aria-label="Copy ${escapeHtml(s.command)}">Copy</button></div>` : ""}${
+          s.link ? `<div><a href="${escapeHtml(s.link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.linkLabel || "Open the page")} ↗</a></div>` : ""}${
           s.action === "settings" ? `<div><button type="button" class="btn sm" data-cloud-settings>Open Cloud settings</button></div>` : ""}${
           s.action === "github-login" ? `<div><button type="button" class="btn sm primary" data-github-login>Sign in to GitHub</button></div><div data-github-login-status></div>` : ""}</li>`).join("");
       } catch (err) {
@@ -2455,6 +2580,8 @@
       for (const el of document.querySelectorAll("[data-github-login-status]")) el.innerHTML = html;
     }
     $("cloud-setup-steps").onclick = async (e) => {
+      const copy = e.target.closest("[data-copy]");
+      if (copy) return copyText(copy, copy.dataset.copy);
       if (e.target.closest("[data-github-login]")) {
         githubLoginStatus("Starting GitHub sign-in…");
         try {
@@ -2480,6 +2607,7 @@
     function openAdd() {
       $("form-add").reset();
       setAddMode("local");
+      $("wrap-saved-chat").hidden = true;
       setNewModel("", "");
       loadNewModels();
       $("new-error").textContent = "";
@@ -2501,6 +2629,21 @@
       const dist = (p) => Math.hypot(p.x - mid.x, p.y - mid.y);
       return spots.filter((p) => others.every((a) => Math.abs(a.x - p.x) >= 180 || Math.abs(a.y - p.y) >= 200)).sort((p, q) => dist(p) - dist(q))[0] || self;
     }
+    // A removed agent leaves its chats behind under its name. Returns true when that is news to the person adding one.
+    let savedChatTimer;
+    async function checkSavedChat() {
+      clearTimeout(savedChatTimer);
+      const name = $("new-name").value.trim(), wrap = $("wrap-saved-chat"), before = wrap.hidden;
+      const { count, lastUsed } = name ? await api(`/api/saved-chats?name=${encodeURIComponent(name)}`) : { count: 0 };
+      if ($("new-name").value.trim() !== name) return false;
+      wrap.hidden = !count;
+      if (count) setText($("saved-chat-hint"), `an earlier ${name} was last used ${when(lastUsed)}`);
+      return !!count && before;
+    }
+    $("new-name").addEventListener("input", () => {
+      clearTimeout(savedChatTimer);
+      savedChatTimer = setTimeout(() => checkSavedChat().catch(() => {}), 250);
+    });
     $("btn-add").onclick = $("btn-add-first").onclick = openAdd;
     $("form-add").onsubmit = async (e) => {
       e.preventDefault();
@@ -2535,7 +2678,14 @@
           $("btn-create-agent").disabled = false;
           return;
         }
+        if (await checkSavedChat()) {
+          $("btn-create-agent").disabled = false;
+          $("new-error").textContent = "This name has a saved chat. Choose whether to continue it.";
+          $("new-saved-chat").focus();
+          return;
+        }
         const { agent } = await post("/api/agents", {
+          startFresh: !$("wrap-saved-chat").hidden && $("new-saved-chat").value === "fresh",
           name: $("new-name").value.trim(), role: $("new-role").value.trim() || "General Purpose",
           avatar: $("new-avatar").value, customAvatar: $("new-custom-avatar").value, color: $("new-color").value,
           cwd: $("new-cwd").value.trim(), provider: $("new-provider").value.trim(), modelId: $("new-model").value.trim(),
@@ -2771,10 +2921,11 @@
       $("cloud-cursor-enabled").checked = !!s.cursorEnabled;
       $("cloud-cursor-key").value = "";
       $("cloud-cursor-key-label").textContent = s.hasCursorApiKey
-        ? `Cursor Cloud API key (configured via ${s.cursorKeySource === "env" ? "CURSOR_API_KEY" : "local settings"})`
-        : "Cursor Cloud API key";
+        ? `Grok Build API key (configured via ${s.cursorKeySource === "env" ? "CURSOR_API_KEY" : "local settings"})`
+        : "Grok Build API key";
       customConnectorsDraft = (s.customConnectors || []).map((c) => ({ ...c }));
       renderCustomConnectors();
+      $("cloud-custom").open = customConnectorsDraft.length > 0;
       const synced = data.lastSyncAt ? `Last synced ${new Date(data.lastSyncAt).toLocaleTimeString()}` : "Not synced yet";
       $("cloud-status").textContent = `${data.count || 0} cloud agent(s) on the mat · ${synced}`;
       const errs = Object.entries(data.errors || {}).map(([k, v]) => `${k}: ${v}`).join(" | ");
@@ -2916,7 +3067,7 @@
     }
     $("btn-cursor-notice-copy").onclick = () => navigator.clipboard?.writeText($("cursor-notice-command").textContent)
       .then(() => toast("Command copied"))
-      .catch(() => toast("Could not copy to the clipboard"));
+      .catch(() => toast("Could not copy to the clipboard", { error: true }));
     $("btn-cursor-notice-dismiss").onclick = () => { localStorage.setItem(CURSOR_NOTICE_KEY, $("cursor-notice-command").textContent); $("cursor-notice").hidden = true; };
 
     /* Teammate peer pairing */
@@ -3085,7 +3236,7 @@
     on("agent_added", (a) => { state.agents.set(a.id, a); renderSprites(); if (framed) fitAgents(); });
     on("agent_update", (a) => {
       const prev = state.agents.get(a.id);
-      if (isBusy(prev) && a.status === "idle" && a.activity !== "Aborted") {
+      if (isBusy(prev) && a.status === "idle" && !["Aborted", "Context compacted"].includes(a.activity)) {
         state.moodUntil.set(a.id, Date.now() + 3000);
         // Replies to another agent are not news for the person watching.
         const asker = (state.messagesByAgent.get(a.id) || []).findLast((m) => m.role === "user")?.from;
@@ -3104,6 +3255,7 @@
       state.agents.delete(id);
       if (state.selectedId === id) closeChat();
       for (const m of [state.drafts, state.messagesByAgent, state.loaded, state.unread]) m.delete(id);
+      storeDraft(id, "");
       renderSprites();
     });
     on("chat_message", ({ agentId, message }) => {
@@ -3114,6 +3266,10 @@
       if (state.selectedId !== agentId) return;
       renderMessage(message);
       if (idx < 0) settleTurns();
+    });
+    on("chat_replaced", ({ agentId, messages }) => {
+      state.messagesByAgent.set(agentId, messages);
+      if (state.selectedId === agentId) renderMessages();
     });
     on("cloud_messages", ({ agentId, messages }) => {
       if (!Array.isArray(messages)) return;
@@ -3145,7 +3301,7 @@
     });
     on("ui_dialog", addQuestion);
     on("ui_dialog_closed", ({ id }) => dropQuestion(id));
-    on("toast", (t) => toast(`${t.agentName}: ${t.message}`));
+    on("toast", (t) => toast(`${t.agentName}: ${t.message}`, { error: t.level === "error" }));
     on("auth_log", (d) => {
       const log = $("auth-log");
       log.hidden = false;
@@ -3157,7 +3313,7 @@
     });
     on("github_login_done", ({ ok, error }) => {
       githubLoginStatus(ok ? "Signed in." : escapeHtml(error || "GitHub sign-in did not finish."));
-      toast(ok ? "Signed in to GitHub" : error || "GitHub sign-in did not finish");
+      toast(ok ? "Signed in to GitHub" : error || "GitHub sign-in did not finish", { error: !ok });
       if (ok && $("dlg-add").open && addMode === "cloud") {
         cloudReposLoaded = false;
         checkCloudSetup();
@@ -3165,7 +3321,7 @@
       }
     });
     on("auth_done", (d) => {
-      toast(d.ok ? `Signed in to ${d.provider}${restartHint(d.provider)}` : `Could not sign in to ${d.provider}`);
+      toast(d.ok ? `Signed in to ${d.provider}${restartHint(d.provider)}` : `Could not sign in to ${d.provider}`, { error: !d.ok });
       loadProviders();
     });
   </script>

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { PeerRelayPolicy } from "./lib/peer-relay-policy.mjs";
 
-import { appendDelta, consumeJsonlChunk, finishToolCall, normalizeHistoryMessages, replyText, syncParts } from "./lib/rpc-parser.mjs";
+import { appendDelta, consumeJsonlChunk, finishToolCall, normalizeHistoryMessages, replyText, syncParts, takeQueued } from "./lib/rpc-parser.mjs";
 import { listModels, selectAgentModel, toModels } from "./lib/models.mjs";
 import { bundledCursorExtension, cursorSetupNotice, findInstalledCursorExtension } from "./lib/cursor-extension.mjs";
 import {
@@ -147,6 +147,23 @@ function dropUiRequests(agentId) {
   }
 }
 
+/** Saved chats in a folder, newest first. */
+function listSessionFiles(dir) {
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .map((f) => {
+        const full = path.join(dir, f);
+        const stat = fs.statSync(full);
+        return { name: f, path: full, mtimeMs: stat.mtimeMs, size: stat.size };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch {
+    return [];
+  }
+}
+
 class PiRpcAgent {
   constructor(cfg) {
     this.id = cfg.id;
@@ -173,6 +190,10 @@ class PiRpcAgent {
     this.sessionDir = path.join(SESSIONS_ROOT, this.id);
     this.sessionFile = null;
     this.stats = null;
+    this.compacting = false;
+    this._aborting = false;
+    // Set when a reused name should not reopen the chat saved under it.
+    this._startFresh = !!cfg.startFresh;
     this.messages = [];
     this.availableModels = [];
     this.commands = [];
@@ -214,6 +235,7 @@ class PiRpcAgent {
       followUpMode: this.followUpMode,
       status: this.status,
       running: this.running,
+      compacting: this.compacting,
       activity: this.activity,
       lastError: this.lastError,
       sessionFile: this.sessionFile,
@@ -228,7 +250,9 @@ class PiRpcAgent {
     const usesCursor = this.provider === "cursor" || !!readAuthFile(AUTH_FILE).cursor;
     const cursorExt = usesCursor && bundledCursorExtension(PI_AGENT_DIR, this.cwd);
     if (cursorExt) args.push("-e", cursorExt);
-    if (this.listSessionFiles().length > 0) args.push("--continue");
+    // Pi only writes the new session once it has a message, so stay fresh until then.
+    if (this._startFresh && this.sessionFile && fs.existsSync(this.sessionFile)) this._startFresh = false;
+    if (!this._startFresh && this.listSessionFiles().length > 0) args.push("--continue");
     // Cursor's live catalogue loads after CLI model resolution. Select it via RPC instead.
     const cursorModelId = this.provider === "cursor" ? this.modelId : "";
     const cursorMissing = cursorModelId && !cursorExt && !findInstalledCursorExtension(PI_AGENT_DIR, this.cwd);
@@ -419,6 +443,37 @@ class PiRpcAgent {
       return;
     }
 
+    if (rec.type === "auto_retry_start") {
+      this._setActivity("thinking", `Retrying (${rec.attempt} of ${rec.maxAttempts})`);
+      return;
+    }
+
+    if (rec.type === "auto_retry_end") {
+      if (!rec.success && !this._aborting) this._setActivity("error", "Error", rec.finalError || this.lastError || "Pi gave up retrying");
+      return;
+    }
+
+    if (rec.type === "compaction_start") {
+      this._clearEndFallback();
+      this._resumeAfterCompaction = this.status === "thinking" || this.status === "tool";
+      this.compacting = true;
+      this._setActivity("thinking", "Compacting context");
+      return;
+    }
+
+    if (rec.type === "compaction_end") {
+      this.compacting = false;
+      const failed = !rec.result && !rec.aborted;
+      if (rec.willRetry || (this._resumeAfterCompaction && !failed && !rec.aborted)) this._setActivity("thinking", "Thinking...");
+      else if (failed && rec.reason === "overflow") this._setActivity("error", "Error", rec.errorMessage || "Could not compact the context");
+      else {
+        this._setActivity("idle", rec.result ? "Context compacted" : "Ready");
+        // A manual compaction reports its own failure to the person who asked for it.
+        if (failed && rec.reason !== "manual") broadcast("toast", { agentId: this.id, agentName: this.name, level: "error", message: rec.errorMessage || "Could not compact the context" });
+      }
+      return;
+    }
+
     if (rec.type === "message_start" && rec.message?.role === "assistant") {
       this._startAssistantMsg();
       return;
@@ -473,7 +528,7 @@ class PiRpcAgent {
         this.status = "error";
         this.lastError = rec.message.errorMessage;
         this.activity = "Error";
-        broadcast("agent_update", this.summary());
+        // Not announced yet: agent_end follows and says whether Pi will retry.
       }
       return;
     }
@@ -484,16 +539,18 @@ class PiRpcAgent {
         this._currentAssistantMsg.streaming = false;
         broadcast("chat_message", { agentId: this.id, message: this._currentAssistantMsg });
       }
+      if (rec.type === "agent_end" && rec.willRetry) {
+        this._clearEndFallback();
+        this._setActivity("thinking", "Retrying");
+        return;
+      }
       if (this.status !== "error") {
         this.status = "idle";
         this.activity = "Ready";
       }
       broadcast("agent_update", this.summary());
       if (rec.type === "agent_settled") {
-        if (this._endFallbackTimer) {
-          clearTimeout(this._endFallbackTimer);
-          this._endFallbackTimer = null;
-        }
+        this._clearEndFallback();
         this._flushSettled(lastText);
         this.sendCommand({ type: "get_session_stats" })
           .then((s) => {
@@ -508,6 +565,37 @@ class PiRpcAgent {
           this._flushSettled(replyText(this._currentAssistantMsg) || lastText);
         }, 1200);
       }
+    }
+  }
+
+  _setActivity(status, activity, lastError = null) {
+    Object.assign(this, { status, activity, lastError });
+    broadcast("agent_update", this.summary());
+  }
+
+  _clearEndFallback() {
+    clearTimeout(this._endFallbackTimer);
+    this._endFallbackTimer = null;
+  }
+
+  /** Swaps the whole chat, in every open tab. */
+  _replaceMessages(messages) {
+    this.messages = messages;
+    broadcast("chat_replaced", { agentId: this.id, messages });
+  }
+
+  /** Stops the current work. Queued messages never reached the model, so they leave the chat and are returned. */
+  async stop() {
+    this._aborting = true;
+    try {
+      const queue = await this.sendCommand({ type: "clear_queue" }).catch(() => null);
+      const { messages, text, images } = takeQueued(this.messages, [...(queue?.steering || []), ...(queue?.followUp || [])]);
+      if (messages.length !== this.messages.length) this._replaceMessages(messages);
+      await this.sendCommand({ type: "abort" });
+      this._setActivity("idle", "Aborted");
+      return { text, images };
+    } finally {
+      this._aborting = false;
     }
   }
 
@@ -590,19 +678,7 @@ class PiRpcAgent {
   }
 
   listSessionFiles() {
-    try {
-      return fs
-        .readdirSync(this.sessionDir)
-        .filter((f) => f.endsWith(".jsonl"))
-        .map((f) => {
-          const full = path.join(this.sessionDir, f);
-          const stat = fs.statSync(full);
-          return { name: f, path: full, mtimeMs: stat.mtimeMs, size: stat.size };
-        })
-        .sort((a, b) => b.mtimeMs - a.mtimeMs);
-    } catch {
-      return [];
-    }
+    return listSessionFiles(this.sessionDir);
   }
 
   restart() {
@@ -611,6 +687,7 @@ class PiRpcAgent {
     this._failPending(new Error(`${this.name} is restarting`));
     this._buf = "";
     this._currentAssistantMsg = null;
+    this.compacting = false;
     this.lastError = null;
     this.status = "starting";
     this.activity = "Restarting Pi...";
@@ -1130,10 +1207,18 @@ app.post("/api/agents", (req, res) => {
     noSkills: !!body.noSkills,
     noMcp: !!body.noMcp,
     systemPrompt: body.systemPrompt || "",
+    startFresh: !!body.startFresh,
     x: 160 + Math.floor(Math.random() * 380),
     y: 140 + Math.floor(Math.random() * 220),
   });
   res.status(201).json({ agent: agent.summary() });
+});
+
+// Chats are saved by agent id, so a new agent with a removed agent's name would pick up where that one left off.
+app.get("/api/saved-chats", (req, res) => {
+  const id = normalizeAgentId(req.query.name);
+  const files = agents.has(id) ? [] : listSessionFiles(path.join(SESSIONS_ROOT, id));
+  res.json({ count: files.length, lastUsed: files[0]?.mtimeMs || null });
 });
 
 app.post("/api/ui-dialog/respond", (req, res) => {
@@ -1250,12 +1335,7 @@ app.post("/api/agents/:id/prompt", async (req, res) => {
 });
 
 app.post("/api/agents/:id/abort", requireAgent, async (req, res) => {
-  const { agent } = req;
-  await agent.sendCommand({ type: "abort" });
-  agent.status = "idle";
-  agent.activity = "Aborted";
-  broadcast("agent_update", agent.summary());
-  res.json({ ok: true });
+  res.json({ ok: true, restored: await req.agent.stop() });
 });
 
 app.post("/api/agents/:id/restart", requireAgent, (req, res) => {
@@ -1321,7 +1401,7 @@ app.post("/api/agents/:id/new-session", requireAgent, async (req, res) => {
   const { agent } = req;
   const data = await agent.sendCommand({ type: "new_session" });
   if (!data?.cancelled) {
-    agent.messages = [];
+    agent._replaceMessages([]);
     agent._currentAssistantMsg = null;
     await agent.refreshMetadata().catch(() => {});
   }
@@ -1334,7 +1414,8 @@ app.post("/api/agents/:id/switch-session", requireAgent, async (req, res) => {
   const data = await agent.sendCommand({ type: "switch_session", sessionPath: body.sessionPath });
   if (!data?.cancelled) {
     const hist = await agent.sendCommand({ type: "get_messages" }).catch(() => null);
-    agent.messages = normalizeHistoryMessages(hist?.messages);
+    agent._currentAssistantMsg = null;
+    agent._replaceMessages(normalizeHistoryMessages(hist?.messages));
     await agent.refreshMetadata().catch(() => {});
   }
   res.json({ ok: true, data, messages: agent.messages });
@@ -1345,8 +1426,14 @@ app.get("/api/agents/:id/fork-messages", requireAgent, async (req, res) => {
 });
 
 app.post("/api/agents/:id/fork", requireAgent, async (req, res) => {
-  const data = await req.agent.sendCommand({ type: "fork", entryId: req.body?.entryId });
-  await req.agent.refreshMetadata().catch(() => {});
+  const { agent } = req;
+  const data = await agent.sendCommand({ type: "fork", entryId: req.body?.entryId });
+  if (!data?.cancelled) {
+    const hist = await agent.sendCommand({ type: "get_messages" });
+    agent._currentAssistantMsg = null;
+    agent._replaceMessages(normalizeHistoryMessages(hist?.messages));
+  }
+  await agent.refreshMetadata().catch(() => {});
   res.json({ ok: true, data });
 });
 
